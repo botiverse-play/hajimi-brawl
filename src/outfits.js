@@ -440,8 +440,8 @@ export function applyOutfitToFighter(wardrobe, outfit) {
       const tailR = addPartMesh(head, 'Gear_TailR', createBoxGeometry(0.006, 0.028, 0.003), accentMat, [0.011, 0.038, -0.046], [0.28, 0, -0.22]);
       wardrobe.attachedEntities.push(band, tailL, tailR);
     } else if (outfit.headGear === 'beret') {
-      const beret = addPartMesh(head, 'Gear_Beret', createSphereGeometry(0.048, 18, 12), accentMat, [0.006, 0.066, -0.004], [0, 0, -0.18], [1.08, 0.42, 1.08]);
-      const stem = addPartMesh(head, 'Gear_Stem', createCylinderGeometry(0.0025, 0.0025, 0.011, 8), darkMat, [0.008, 0.085, -0.004]);
+      const beret = addPartMesh(head, 'Gear_Beret', createSphereGeometry(0.050, 18, 12), accentMat, [0.006, 0.075, -0.003], [0, 0, -0.16], [1.14, 0.48, 1.14]);
+      const stem = addPartMesh(head, 'Gear_Stem', createCylinderGeometry(0.0025, 0.0025, 0.011, 8), darkMat, [0.008, 0.098, -0.003]);
       wardrobe.attachedEntities.push(beret, stem);
     } else if (outfit.headGear === 'cat-ears') {
       const earL = addPartMesh(head, 'Gear_CatEarL', createConeGeometry(0.015, 0.028, 4), accentMat, [-0.031, 0.074, 0.004], [0, 0, 0.30]);

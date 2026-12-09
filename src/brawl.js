@@ -1,5 +1,5 @@
-// Hajimi 3D Brawl — Interactive WebGPU 3D Chibi Mocap Sparring, Tree-Smashing & Procedural Wardrobe Demo
-// Powered by @holtjs/stage (WebGPU PBR, GPU Skinning, Dual-Cascade Shadows, HitReaction3D, ProceduralTreeRenderer3D & ParticleSystem3D)
+// Hajimi 3D Brawl — Mobile & Desktop Hardware-Accelerated (WebGPU PBR + WebGL2 GPU Skinning Fallback)
+// Q-Chibi Mocap Sparring, Tree-Smashing & Procedural Garment Weaver Demo powered by @holtjs/stage
 
 import {
   Camera,
@@ -14,7 +14,6 @@ import {
   ProceduralTreeRenderer3D,
   createCylinderGeometry,
   createEngine,
-  createPlaneGeometry,
   createSphereGeometry,
   createTorusGeometry,
 } from '@holtjs/stage/entity';
@@ -25,49 +24,228 @@ import {
   generateRandomOutfitSpec,
   prepareFighterWardrobe,
 } from './outfits.js';
+import { createWebGl2SceneRenderer } from './webgl2-renderer.js';
+
+const GLB_FALLBACK_BYTES = 9_676_604;
 
 const MOVES = {
-  punch: { clip: 'KOF_08_JabCrossCombo', label: 'Jab-Cross Combo', dmg: 11, duration: 1.55, knock: 1.9, limb: 'hand' },
-  hook: { clip: 'KOF_09_HeavyHookKO', label: 'Heavy KO Hook', dmg: 16, duration: 1.65, knock: 2.8, limb: 'hand' },
-  kick: { clip: 'KOF_06_KarateRoundhouse', label: 'Karate Roundhouse', dmg: 14, duration: 1.50, knock: 2.5, limb: 'foot' },
-  sideKick: { clip: 'KOF_07_KarateSideKick', label: 'Karate Side Kick', dmg: 13, duration: 1.45, knock: 2.3, limb: 'foot' },
-  highKick: { clip: 'KOF_10_FightingHighKick', label: 'High Snap Kick', dmg: 15, duration: 1.50, knock: 2.4, limb: 'foot' },
-  tornado: { clip: 'KOF_01_WushuTornado360', label: 'Wushu Tornado 360°', dmg: 18, duration: 1.75, knock: 3.1, limb: 'foot' },
-  whirlwind: { clip: 'KOF_04_Whirlwind720Spin', label: 'Whirlwind 720° Spin', dmg: 20, duration: 1.85, knock: 3.3, limb: 'foot' },
-  sword: { clip: 'KOF_11_SwordSlashFlurry', label: 'Bokken Slash Flurry', dmg: 17, duration: 1.80, knock: 2.6, limb: 'hand' },
-  super: { clip: 'KOF_00_SuperCombo_Reel', label: '5-Stage Super Finisher!', dmg: 26, duration: 2.60, knock: 3.8, limb: 'both' },
-  roll: { clip: 'KOF_05_FlyingLeapRoll', label: 'Evasive Leap Roll', dmg: 8, duration: 1.30, knock: 1.5, limb: 'foot' },
+  punch: { clip: 'KOF_08_JabCrossCombo', label: '直摆组合拳', dmg: 11, duration: 1.55, knock: 1.9, limb: 'hand' },
+  hook: { clip: 'KOF_09_HeavyHookKO', label: '重勾拳 KO', dmg: 16, duration: 1.65, knock: 2.8, limb: 'hand' },
+  kick: { clip: 'KOF_06_KarateRoundhouse', label: '空手道回旋踢', dmg: 14, duration: 1.50, knock: 2.5, limb: 'foot' },
+  sideKick: { clip: 'KOF_07_KarateSideKick', label: '侧踹重击', dmg: 13, duration: 1.45, knock: 2.3, limb: 'foot' },
+  highKick: { clip: 'KOF_10_FightingHighKick', label: '高位劈腿', dmg: 15, duration: 1.50, knock: 2.4, limb: 'foot' },
+  tornado: { clip: 'KOF_01_WushuTornado360', label: '360° 旋风腿', dmg: 18, duration: 1.75, knock: 3.1, limb: 'foot' },
+  whirlwind: { clip: 'KOF_04_Whirlwind720Spin', label: '720° 疾风连旋', dmg: 20, duration: 1.85, knock: 3.3, limb: 'foot' },
+  sword: { clip: 'KOF_11_SwordSlashFlurry', label: '木刀疾风连斩', dmg: 17, duration: 1.80, knock: 2.6, limb: 'hand' },
+  super: { clip: 'KOF_00_SuperCombo_Reel', label: '五段必杀终结技!', dmg: 26, duration: 2.60, knock: 3.8, limb: 'both' },
+  roll: { clip: 'KOF_05_FlyingLeapRoll', label: '飞身翻滚闪避', dmg: 8, duration: 1.30, knock: 1.5, limb: 'foot' },
 };
 
 const AI_MOVE_KEYS = ['punch', 'kick', 'hook', 'tornado', 'sideKick', 'highKick', 'whirlwind', 'sword', 'super'];
 
+function reportDiagError(prefix, err) {
+  try {
+    if (typeof window !== 'undefined' && typeof window.reportError === 'function') {
+      const msg = err && err.message ? err.message : String(err);
+      window.reportError(new Error(`${prefix}: ${msg}`));
+    }
+  } catch {}
+}
+
+function computeViewportSize(isSwAdapter) {
+  const cssW = Math.max(280, window.innerWidth || 1280);
+  const cssH = Math.max(280, window.innerHeight || 720);
+  const aspect = cssW / cssH;
+  const isPortrait = aspect < 0.95;
+  const isMobile = cssW < 768 || cssH < 520;
+  const rawDpr = window.devicePixelRatio || 1;
+  const dpr = isSwAdapter ? 1.0 : Math.min(rawDpr, isMobile ? 1.65 : 2.0);
+  const maxLongEdge = isSwAdapter ? 960 : (isMobile ? 1280 : 1920);
+  const scale = Math.min(dpr, maxLongEdge / Math.max(cssW, cssH));
+  return {
+    cssW,
+    cssH,
+    width: Math.max(64, Math.round(cssW * scale)),
+    height: Math.max(64, Math.round(cssH * scale)),
+    aspect,
+    isPortrait,
+    isMobile,
+  };
+}
+
+async function fetchGlbWithProgress(url, onProgress) {
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch ${url}: HTTP ${resp.status}`);
+  }
+  const headerLen = Number(resp.headers.get('content-length')) || 0;
+  const totalBytes = headerLen > 0 ? headerLen : GLB_FALLBACK_BYTES;
+  const totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
+
+  if (!resp.body || typeof resp.body.getReader !== 'function') {
+    onProgress({ percent: 45, loadedMB: (totalBytes * 0.45 / (1024 * 1024)).toFixed(1), totalMB, stage: '正在下载 Q 版动捕与格斗动作资源…' });
+    const ab = await resp.arrayBuffer();
+    const realMB = (ab.byteLength / (1024 * 1024)).toFixed(1);
+    onProgress({ percent: 86, loadedMB: realMB, totalMB: realMB, stage: '动捕模型下载完成，正在解析骨骼…' });
+    return new Uint8Array(ab);
+  }
+
+  const reader = resp.body.getReader();
+  let cap = Math.max(totalBytes, 1024 * 1024);
+  let buf = new Uint8Array(cap);
+  let received = 0;
+  let lastReportedPct = -1;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      if (received + value.byteLength > buf.byteLength) {
+        let nextCap = buf.byteLength * 2;
+        while (nextCap < received + value.byteLength) nextCap *= 2;
+        const grown = new Uint8Array(nextCap);
+        grown.set(buf.subarray(0, received));
+        buf = grown;
+      }
+      buf.set(value, received);
+      received += value.byteLength;
+      const ratio = Math.min(1, received / Math.max(1, totalBytes));
+      const pct = Math.round(8 + ratio * 78);
+      if (pct !== lastReportedPct) {
+        lastReportedPct = pct;
+        const loadedMB = (received / (1024 * 1024)).toFixed(1);
+        onProgress({
+          percent: pct,
+          loadedMB,
+          totalMB,
+          stage: `正在下载 Q 版动捕模型与 12 套格斗动作 (${loadedMB} / ${totalMB} MB)…`,
+        });
+      }
+    }
+  }
+
+  const finalMB = (received / (1024 * 1024)).toFixed(1);
+  onProgress({
+    percent: 86,
+    loadedMB: finalMB,
+    totalMB: finalMB,
+    stage: `下载完成 (${finalMB} MB)，正在装配 18 骨骼蒙皮…`,
+  });
+  return buf.subarray(0, received);
+}
+
 export async function bootHajimiBrawl(ui) {
   const canvas = ui.canvas;
+  const params = new URLSearchParams(window.location.search);
+  const forceBackend = (params.get('backend') || '').toLowerCase();
+
+  ui.onLoadProgress?.({
+    percent: 4,
+    loadedMB: '0.0',
+    totalMB: '9.2',
+    stage: '正在初始化 3D 硬件渲染管线 (WebGPU / WebGL2)…',
+  });
+
   let isSwAdapter = false;
-  if (navigator.gpu) {
+  let hasWebGpuAdapter = false;
+  if (forceBackend !== 'webgl2' && forceBackend !== 'software' && navigator.gpu) {
     try {
-      const ad = await navigator.gpu.requestAdapter();
-      const info = ad?.info || {};
-      const desc = `${info.vendor || ''} ${info.architecture || ''} ${info.device || ''} ${info.description || ''}`.toLowerCase();
-      isSwAdapter = Boolean(ad?.isFallbackAdapter) || /swiftshader|llvmpipe|lavapipe|software/i.test(desc);
+      const ad =
+        (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null)) ||
+        (await navigator.gpu.requestAdapter().catch(() => null));
+      if (ad) {
+        hasWebGpuAdapter = true;
+        const info = ad.info || {};
+        const desc = `${info.vendor || ''} ${info.architecture || ''} ${info.device || ''} ${info.description || ''}`.toLowerCase();
+        isSwAdapter = Boolean(ad.isFallbackAdapter) || /swiftshader|llvmpipe|lavapipe|software/i.test(desc);
+      }
     } catch {}
   }
-  const aspect = Math.max(1.2, Math.min(2.2, (window.innerWidth || 1280) / Math.max(1, window.innerHeight || 720)));
-  const initH = isSwAdapter ? 540 : 720;
-  const initW = Math.round(initH * aspect);
-  canvas.width = initW;
-  canvas.height = initH;
 
-  const engine = await createEngine({
-    width: initW,
-    height: initH,
-    msaaSamples: 1,
-    allowSoftwareFallback: true,
-  });
+  let viewSize = computeViewportSize(isSwAdapter);
+  canvas.width = viewSize.width;
+  canvas.height = viewSize.height;
+
+  // Tier 1: Try hardware WebGPU PBR (or SwiftShader WebGPU in headless CI when not forcing WebGL2)
+  // Tier 2: Seamless Hardware WebGL2 3D GPU Skinned + PCF-Shadowed PBR (100% of mobile WKWebViews & browsers!)
+  // Tier 3: CPU Canvas2D Software Rasterizer (only when neither WebGPU nor WebGL2 exists)
+  let engine = null;
+  let gl2Renderer = null;
+  let glCanvas = null;
+  let wgpuCanvas = null;
+  let renderMode = 'software'; // 'webgpu-swapchain' | 'webgpu-readback' | 'webgl2' | 'software'
+
+  const activateWebGl2Tier = () => {
+    if (forceBackend === 'software' || !canvas.parentNode) return false;
+    try {
+      const gc = document.createElement('canvas');
+      gc.width = viewSize.width;
+      gc.height = viewSize.height;
+      gc.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:1;';
+      canvas.parentNode.insertBefore(gc, canvas);
+      const r = createWebGl2SceneRenderer(gc);
+      if (!r) {
+        gc.remove();
+        return false;
+      }
+      glCanvas = gc;
+      gl2Renderer = r;
+      canvas.style.opacity = '0';
+      renderMode = 'webgl2';
+      return true;
+    } catch (err) {
+      reportDiagError('WebGL2 fallback init', err);
+      return false;
+    }
+  };
+
+  if (forceBackend !== 'webgl2' && forceBackend !== 'software' && hasWebGpuAdapter) {
+    try {
+      engine = await createEngine({
+        width: viewSize.width,
+        height: viewSize.height,
+        msaaSamples: 1,
+        allowSoftwareFallback: false,
+      });
+      if (!engine.isSoftwareFallback) {
+        if (!isSwAdapter && canvas.parentNode) {
+          const wc = document.createElement('canvas');
+          wc.width = viewSize.width;
+          wc.height = viewSize.height;
+          wc.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:1;';
+          canvas.parentNode.insertBefore(wc, canvas);
+          wgpuCanvas = wc;
+          canvas.style.opacity = '0';
+          renderMode = 'webgpu-swapchain';
+        } else {
+          renderMode = 'webgpu-readback';
+        }
+      }
+    } catch (err) {
+      reportDiagError('WebGPU engine init', err);
+      engine = null;
+    }
+  }
+
+  if (!engine) {
+    const okGl2 = activateWebGl2Tier();
+    engine = await createEngine({
+      width: viewSize.width,
+      height: viewSize.height,
+      msaaSamples: 1,
+      initRenderer: false,
+      allowSoftwareFallback: true,
+    });
+    engine.enableSoftwareFallback(okGl2 ? 'Using WebGL2 Hardware 3D tier' : 'WebGPU & WebGL2 unavailable');
+    if (!okGl2) {
+      renderMode = 'software';
+    }
+  }
 
   const scene = engine.activeScene;
   scene.showGrid = false;
   scene.grid = false;
+  scene.floor = { ...(scene.floor || {}), enabled: false };
   scene.background = 0x87b8e8;
   scene.horizonColor = 0xdbeafe;
   scene.exposure = 1.08;
@@ -96,27 +274,113 @@ export async function bootHajimiBrawl(ui) {
     vignette: { intensity: 0.16, smoothness: 0.7 },
   };
 
-  // Camera + smooth OrbitControls3D
+  // Camera + responsive portrait/landscape OrbitControls3D
   const camEnt = scene.createRootEntity('ArenaCamera');
-  camEnt.transform.setPosition(0, 2.65, 6.65);
+  camEnt.transform.setPosition(0, 2.65, 7.25);
   const camera = camEnt.addComponent(Camera);
   camera.fovY = (44 * Math.PI) / 180;
   camera.near = 0.1;
   camera.far = 120;
-  camera.lookAtTarget = [0, 1.08, -0.55];
+  let baseOrbitTarget = [0, 1.08, -0.55];
+  camera.lookAtTarget = [...baseOrbitTarget];
 
   const orbit = new OrbitControls3D({
     camera: camEnt,
-    target: [0, 1.08, -0.55],
-    minDistance: 2.6,
-    maxDistance: 12.5,
+    target: baseOrbitTarget,
+    azimuthRad: 0,
+    polarRad: 1.24,
+    distance: 7.35,
+    minDistance: 2.8,
+    maxDistance: 16.5,
+    minPolarAngle: 0.35,
     maxPolarAngle: Math.PI * 0.485,
   });
-  if (typeof orbit.attach === 'function') {
-    orbit.attach(canvas);
-  } else if (typeof orbit.bindDomElement === 'function') {
-    orbit.bindDomElement(canvas);
+
+  function applyResponsiveFraming(sz, immediate = false) {
+    if (sz.isPortrait) {
+      camera.fovY = (52 * Math.PI) / 180;
+      baseOrbitTarget = [0, 0.88, -0.35];
+      const portraitDist = Math.min(13.2, Math.max(9.0, 5.35 / Math.max(0.40, sz.aspect)));
+      orbit.polarRad = 1.20;
+      orbit.focusOn(baseOrbitTarget, portraitDist, immediate);
+    } else {
+      camera.fovY = (44 * Math.PI) / 180;
+      baseOrbitTarget = [0, 1.08, -0.55];
+      orbit.focusOn(baseOrbitTarget, 7.35, immediate);
+    }
   }
+  applyResponsiveFraming(viewSize, true);
+
+  // Bind 1-finger touch/mouse drag orbit + 2-finger pinch zoom + wheel zoom onto `#arena-canvas` (`touch-action: none`)
+  const activePointers = new Map();
+  let lastPinchDist = 0;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+    if (activePointers.size === 1) {
+      orbit.onPointerDown({ x: e.clientX, y: e.clientY, button: e.button ?? 0 });
+    } else if (activePointers.size === 2) {
+      orbit.onPointerUp();
+      const pts = Array.from(activePointers.values());
+      lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size === 1) {
+      orbit.onPointerMove({ x: e.clientX, y: e.clientY, viewportHeight: window.innerHeight || 720 });
+    } else if (activePointers.size >= 2) {
+      const pts = Array.from(activePointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (lastPinchDist > 8 && dist > 8) {
+        orbit.dolly(lastPinchDist / dist);
+      }
+      lastPinchDist = dist;
+    }
+  });
+
+  const endPointer = (e) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) lastPinchDist = 0;
+    if (activePointers.size === 1) {
+      const rem = Array.from(activePointers.values())[0];
+      orbit.onPointerDown({ x: rem.x, y: rem.y, button: 0 });
+    } else if (activePointers.size === 0) {
+      orbit.onPointerUp();
+    }
+  };
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      orbit.onWheel(e.deltaY);
+    },
+    { passive: false },
+  );
+
+  let wasPortrait = viewSize.isPortrait;
+  window.addEventListener('resize', () => {
+    viewSize = computeViewportSize(isSwAdapter);
+    canvas.width = viewSize.width;
+    canvas.height = viewSize.height;
+    if (glCanvas) {
+      glCanvas.width = viewSize.width;
+      glCanvas.height = viewSize.height;
+    }
+    if (wgpuCanvas) {
+      wgpuCanvas.width = viewSize.width;
+      wgpuCanvas.height = viewSize.height;
+    }
+    if (viewSize.isPortrait !== wasPortrait) {
+      wasPortrait = viewSize.isPortrait;
+      applyResponsiveFraming(viewSize, false);
+    }
+  });
 
   // Sun & warm dojo lanterns
   const sunEnt = scene.createRootEntity('SunLight');
@@ -141,6 +405,7 @@ export async function bootHajimiBrawl(ui) {
   const meadowMr = meadowEnt.addComponent(MeshRenderer);
   meadowMr.geometry = createCylinderGeometry(36, 36, 0.10, 48);
   meadowMr.material = new PhysicalMaterial3D({ color: [0.34, 0.56, 0.30], roughness: 0.92, metalness: 0.0 });
+  meadowMr.castShadows = false;
   meadowMr.receiveShadows = true;
 
   const stoneBaseEnt = scene.createRootEntity('DojoStonePlinth');
@@ -198,18 +463,18 @@ export async function bootHajimiBrawl(ui) {
     pl.range = 5.5;
   }
 
-  // Interactive Punchable / Kickable 3D Trees around the Dojo Perimeter!
+  // Interactive Punchable / Kickable 3D Trees around the Dojo Perimeter
   const barkMat = new PhysicalMaterial3D({ color: [0.38, 0.26, 0.18], roughness: 0.88, metalness: 0.02 });
   const treeSpecs = [
-    { name: 'SakuraWest', species: 'sakura', x: -3.25, z: 0.55, scale: 0.92, leafColor: [0.98, 0.65, 0.78] },
-    { name: 'OakEast', species: 'oak', x: 3.25, z: 0.55, scale: 0.95, leafColor: [0.34, 0.74, 0.32] },
-    { name: 'SakuraNorthWest', species: 'sakura', x: -2.55, z: -2.75, scale: 0.88, leafColor: [0.99, 0.70, 0.82] },
-    { name: 'BirchNorthEast', species: 'birch', x: 2.55, z: -2.75, scale: 0.92, leafColor: [0.95, 0.76, 0.24] },
-    { name: 'PineBack', species: 'pine', x: -4.45, z: -1.65, scale: 1.05, leafColor: [0.22, 0.55, 0.34] },
+    { name: '西侧樱花树', species: 'sakura', x: -3.25, z: 0.55, scale: 0.92, leafColor: [0.98, 0.65, 0.78] },
+    { name: '东侧青橡树', species: 'oak', x: 3.25, z: 0.55, scale: 0.95, leafColor: [0.34, 0.74, 0.32] },
+    { name: '西北早樱', species: 'sakura', x: -2.55, z: -2.75, scale: 0.88, leafColor: [0.99, 0.70, 0.82] },
+    { name: '东北金桦树', species: 'birch', x: 2.55, z: -2.75, scale: 0.92, leafColor: [0.95, 0.76, 0.24] },
+    { name: '后山苍松', species: 'pine', x: -4.45, z: -1.65, scale: 1.05, leafColor: [0.22, 0.55, 0.34] },
   ];
 
   const trees = treeSpecs.map((ts, idx) => {
-    const pivot = scene.createRootEntity(`TreePivot_${ts.name}`);
+    const pivot = scene.createRootEntity(`TreePivot_${idx}`);
     pivot.transform.setPosition(ts.x, 0, ts.z);
     const body = pivot.createChild('TreeBody');
     body.transform.setRotationEuler(0, idx * 1.25, 0);
@@ -240,8 +505,7 @@ export async function bootHajimiBrawl(ui) {
     };
   });
 
-  // Particle Systems:
-  // 1) Golden/Crimson Combat Hit-Sparks
+  // Particle Systems: Combat Hit-Sparks, Falling Petals/Leaves, and Wood Chips
   const sparkEnt = scene.createRootEntity('CombatHitSparks');
   const sparkPs = sparkEnt.addComponent(ParticleSystem3D);
   sparkPs.maxParticles = 320;
@@ -257,7 +521,6 @@ export async function bootHajimiBrawl(ui) {
   sparkPs.coneAngleRad = Math.PI;
   sparkPs.play();
 
-  // 2) Sakura Petals & Emerald Leaves Falling When Trees Are Struck!
   const petalEnt = scene.createRootEntity('TreePetalShower');
   const petalPs = petalEnt.addComponent(ParticleSystem3D);
   petalPs.maxParticles = 450;
@@ -273,7 +536,6 @@ export async function bootHajimiBrawl(ui) {
   petalPs.coneAngleRad = Math.PI;
   petalPs.play();
 
-  // 3) Wood Splinters & Bark Chips on Tree Impact
   const woodEnt = scene.createRootEntity('TreeWoodChips');
   const woodPs = woodEnt.addComponent(ParticleSystem3D);
   woodPs.maxParticles = 220;
@@ -289,7 +551,7 @@ export async function bootHajimiBrawl(ui) {
   woodPs.coneAngleRad = Math.PI * 0.85;
   woodPs.play();
 
-  // Bouncing Golden Dojo Apples knocked out of trees!
+  // Bouncing Dojo Apples knocked out of trees
   const droppedFruits = [];
   const fruitGeom = createSphereGeometry(0.11, 14, 10);
   const fruitMat = new PhysicalMaterial3D({
@@ -326,11 +588,11 @@ export async function bootHajimiBrawl(ui) {
     });
   }
 
-  // Load cozy28_combat_stage.glb once and instantiate BOTH Chibi Fighters!
-  ui.setStatus('Loading Chibi Mocap Fighter (.glb, 12 optical combat clips)…');
-  const resp = await fetch('./assets/cozy28_combat_stage.glb');
-  if (!resp.ok) throw new Error(`Failed to fetch cozy28_combat_stage.glb: HTTP ${resp.status}`);
-  const glbBytes = new Uint8Array(await resp.arrayBuffer());
+  // Stream cozy28_combat_stage.glb with live MB/% progress bar!
+  ui.setStatus('正在下载 Q 版动捕模型 (9.2 MB)…');
+  const glbBytes = await fetchGlbWithProgress('./assets/cozy28_combat_stage.glb', (prog) => {
+    ui.onLoadProgress?.(prog);
+  });
 
   async function spawnFighter(id, displayName, x, z, yaw, initialOutfit) {
     const anchor = scene.createRootEntity(`FighterAnchor_${id}`);
@@ -380,8 +642,20 @@ export async function bootHajimiBrawl(ui) {
     };
   }
 
-  const fighterA = await spawnFighter('A', 'Hajimi A (Player / Auto)', -1.05, 0.25, Math.PI * 0.5, OUTFIT_PRESETS[2]);
-  const fighterB = await spawnFighter('B', 'Hajimi B (Dojo Rival)', 1.05, 0.25, -Math.PI * 0.5, OUTFIT_PRESETS[1]);
+  ui.onLoadProgress?.({
+    percent: 91,
+    loadedMB: '9.2',
+    totalMB: '9.2',
+    stage: '正在织造双人服装纹理与装配 18 骨骼蒙皮…',
+  });
+  const fighterA = await spawnFighter('A', '哈基米 A', -1.05, 0.25, Math.PI * 0.5, OUTFIT_PRESETS[2]);
+  ui.onLoadProgress?.({
+    percent: 96,
+    loadedMB: '9.2',
+    totalMB: '9.2',
+    stage: '正在首帧预热道场光影…',
+  });
+  const fighterB = await spawnFighter('B', '哈基米 B', 1.05, 0.25, -Math.PI * 0.5, OUTFIT_PRESETS[1]);
 
   let autoSpar = true;
   let hitStopTimer = 0;
@@ -398,10 +672,9 @@ export async function bootHajimiBrawl(ui) {
     if (fighter.animator) {
       fighter.animator.crossFadeTo(spec.clip, 0.18, false);
     }
-    // Small forward lunge impulse
     fighter.vx += Math.sin(fighter.yaw) * 1.65;
     fighter.vz += Math.cos(fighter.yaw) * 1.65;
-    ui.onMoveBanner(`${fighter.displayName}: ${spec.label}`);
+    ui.onMoveBanner(`⚔️ ${fighter.displayName}：${spec.label}`);
   }
 
   function strikeTree(tree, attacker, impactStrength = 1.0) {
@@ -413,11 +686,9 @@ export async function bootHajimiBrawl(ui) {
     const dx = tree.x - attacker.x;
     const dz = tree.z - attacker.z;
     const len = Math.hypot(dx, dz) || 1;
-    // Damped angular impulse tilts trunk away from kick/punch!
     tree.velZ -= (dx / len) * 4.2 * impactStrength;
     tree.velX += (dz / len) * 4.2 * impactStrength;
 
-    // Burst fluttering petals/leaves from canopy + bark wood chips at trunk + 2 bouncing apples!
     petalPs.startColor = [...tree.leafColor, 1.0];
     petalPs.burst(48, [tree.x, 2.15, tree.z]);
     woodPs.burst(20, [tree.x - (dx / len) * 0.28, 0.95, tree.z - (dz / len) * 0.28]);
@@ -426,7 +697,7 @@ export async function bootHajimiBrawl(ui) {
     spawnTreeFruit(tree.x, tree.z);
 
     shakeTrauma = Math.min(1.0, shakeTrauma + 0.38);
-    ui.onMoveBanner(`🌲 ${attacker.displayName} smashed ${tree.name}! (Leaves & Apples ×${treeHitsTotal})`);
+    ui.onMoveBanner(`🌲 ${attacker.displayName} 踢震 ${tree.name}！落叶飞果 ×${treeHitsTotal}`);
   }
 
   function getStrikeWorldPoint(fighter) {
@@ -446,7 +717,6 @@ export async function bootHajimiBrawl(ui) {
     ];
   }
 
-  // Keyboard state for direct manual play
   const keys = new Set();
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
@@ -490,7 +760,6 @@ export async function bootHajimiBrawl(ui) {
     if (f.moveTimer > 0) {
       f.moveTimer -= dt;
       const elapsed = f.activeMove ? f.activeMove.duration - f.moveTimer : 0;
-      // Active hit window [0.22s .. 1.05s]
       if (f.activeMove && elapsed >= 0.22 && elapsed <= 1.15) {
         scene.updateWorldMatrices();
         const sp = getStrikeWorldPoint(f);
@@ -522,13 +791,12 @@ export async function bootHajimiBrawl(ui) {
           if (opp.hp <= 0) {
             if (f.id === 'A') koCountA++;
             else koCountB++;
-            ui.onMoveBanner(`🏆 KO! ${f.displayName} wins round! Resetting HP…`);
+            ui.onMoveBanner(`🏆 KO！${f.displayName} 拿下本局！重置血量…`);
             opp.hp = opp.maxHp;
             f.hp = Math.min(f.maxHp, f.hp + 35);
           }
         }
 
-        // Check tree strikes whenever attacking near any tree!
         for (const tree of trees) {
           if (Math.hypot(tree.x - f.x, tree.z - f.z) < 1.55 || Math.hypot(tree.x - sp[0], tree.z - sp[2]) < 1.25) {
             strikeTree(tree, f, 1.1);
@@ -542,7 +810,6 @@ export async function bootHajimiBrawl(ui) {
       }
     }
 
-    // Movement & Steering
     if (isManualPlayer) {
       let mx = 0;
       let mz = 0;
@@ -588,14 +855,12 @@ export async function bootHajimiBrawl(ui) {
           f.vx -= (dx / dist) * 5.0 * dt;
           f.vz -= (dz / dist) * 5.0 * dt;
         } else {
-          // Subtle lateral footwork circle
           const side = f.id === 'A' ? 1 : -1;
           f.vx += (-dz / dist) * side * 2.2 * dt;
           f.vz += (dx / dist) * side * 2.2 * dt;
         }
 
         if (f.aiDecisionTimer <= 0 && !f.activeMove) {
-          // Every ~5th action, dash to kick a nearby orchard tree!
           if (Math.random() < 0.22) {
             commandTreeRaid(f);
             f.aiDecisionTimer = 1.45;
@@ -610,13 +875,11 @@ export async function bootHajimiBrawl(ui) {
       }
     }
 
-    // Integrate velocity & clamp to Dojo + Orchard ring
     f.x += f.vx * dt;
     f.z += f.vz * dt;
     f.vx *= Math.exp(-6.5 * dt);
     f.vz *= Math.exp(-6.5 * dt);
 
-    // Character-character soft capsule separation
     const sepX = f.x - opp.x;
     const sepZ = f.z - opp.z;
     const sepD = Math.hypot(sepX, sepZ);
@@ -632,7 +895,6 @@ export async function bootHajimiBrawl(ui) {
       f.z = (f.z / r) * 3.85;
     }
 
-    // Keep armature centered inside anchor even when spin/leap clips translate root bone slightly
     f.anchor.transform.setPosition(f.x, 0, f.z);
     f.anchor.transform.setRotationEuler(0, f.yaw, 0);
   }
@@ -647,7 +909,6 @@ export async function bootHajimiBrawl(ui) {
     stepFighterPhysicsAndAi(fighterA, fighterB, dt, true);
     stepFighterPhysicsAndAi(fighterB, fighterA, dt, false);
 
-    // Step damped spring-pendulum tree shudder
     for (const t of trees) {
       if (t.hitCooldown > 0) t.hitCooldown = Math.max(0, t.hitCooldown - dt);
       const k = 92.0;
@@ -659,7 +920,6 @@ export async function bootHajimiBrawl(ui) {
       t.pivot.transform.setRotationEuler(t.tiltX, 0, t.tiltZ);
     }
 
-    // Step bouncing knocked-down apples
     for (let i = droppedFruits.length - 1; i >= 0; i--) {
       const fr = droppedFruits[i];
       fr.age += dt;
@@ -676,67 +936,81 @@ export async function bootHajimiBrawl(ui) {
       fr.ent.transform.setPosition(fr.x, fr.y, fr.z);
     }
 
-    // Camera impact trauma shake
     if (shakeTrauma > 0) {
       shakeTrauma = Math.max(0, shakeTrauma - dt * 2.4);
       const amt = shakeTrauma * shakeTrauma * 0.08;
-      orbit.target = [
-        (Math.random() - 0.5) * amt,
-        1.08 + (Math.random() - 0.5) * amt,
-        -0.55,
-      ];
+      orbit.target[0] = baseOrbitTarget[0] + (Math.random() - 0.5) * amt;
+      orbit.target[1] = baseOrbitTarget[1] + (Math.random() - 0.5) * amt;
+      orbit.target[2] = baseOrbitTarget[2];
     }
 
-    if (typeof orbit.update === 'function') orbit.update(dt);
+    orbit.update(dt);
     engine.update(dt);
   }
 
-  // Setup zero-copy hardware WebGPU swapchain when on real GPU (skip on SwiftShader Linux VMs without SharedImage interop)
-  let useZeroCopySwapchain = false;
-  let wgpuCanvas = null;
-  if (!engine.isSoftwareFallback && !isSwAdapter && navigator.gpu && canvas.parentNode) {
-    try {
-      const wc = document.createElement('canvas');
-      wc.width = canvas.width;
-      wc.height = canvas.height;
-      wc.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;display:block;pointer-events:none;';
-      canvas.parentNode.insertBefore(wc, canvas);
-      engine.update(0.016);
-      engine.renderToCanvas(wc);
-      const probe = document.createElement('canvas');
-      probe.width = 4;
-      probe.height = 4;
-      const pctx = probe.getContext('2d');
-      pctx.drawImage(wc, 0, 0, 4, 4);
-      const d = pctx.getImageData(0, 0, 4, 4).data;
-      let ok = false;
-      for (let i = 0; i < d.length; i += 4) {
-        if (d[i + 3] > 0 && (d[i] < 252 || d[i + 1] < 252 || d[i + 2] < 252)) { ok = true; break; }
-      }
-      if (ok) {
-        useZeroCopySwapchain = true;
-        wgpuCanvas = wc;
-        canvas.style.opacity = '0';
-      } else {
-        wc.remove();
-      }
-    } catch {
-      useZeroCopySwapchain = false;
+  window.__FRAMES_RENDERED__ = 0;
+  let ctx2d = renderMode === 'webgpu-readback' || renderMode === 'software' ? canvas.getContext('2d') : null;
+  let smoothedFps = 60;
+
+  function getBackendLabel() {
+    if (renderMode === 'webgpu-swapchain' || (renderMode === 'webgpu-readback' && !engine.isSoftwareFallback)) {
+      return 'WebGPU PBR';
     }
+    if (renderMode === 'webgl2') {
+      return 'WebGL2 GPU 3D';
+    }
+    return 'Canvas2D Software';
   }
 
-  window.__FRAMES_RENDERED__ = 0;
-  const ctx2d = useZeroCopySwapchain ? null : canvas.getContext('2d');
+  function pushHudUpdate() {
+    ui.updateHud({
+      fighterA,
+      fighterB,
+      treeHitsTotal,
+      koCountA,
+      koCountB,
+      backend: getBackendLabel(),
+      fps: Math.round(smoothedFps),
+      autoSpar,
+    });
+  }
 
-  let lastTs = performance.now();
-  let readbackBusy = false;
-  let manualStepping = false;
+  function renderSyncHardwareFrame() {
+    if (renderMode === 'webgpu-swapchain' && wgpuCanvas) {
+      try {
+        engine.renderToCanvas(wgpuCanvas);
+        window.__FRAMES_RENDERED__++;
+        return true;
+      } catch (err) {
+        reportDiagError('WebGPU swapchain renderToCanvas', err);
+        wgpuCanvas.remove();
+        wgpuCanvas = null;
+        if (activateWebGl2Tier()) {
+          const { scene3d, camera3d } = scene.toScene3D();
+          gl2Renderer.render(scene3d, camera3d);
+          window.__FRAMES_RENDERED__++;
+          return true;
+        }
+        canvas.style.opacity = '1';
+        ctx2d = canvas.getContext('2d');
+        renderMode = 'webgpu-readback';
+        return false;
+      }
+    }
+    if (renderMode === 'webgl2' && gl2Renderer) {
+      const { scene3d, camera3d } = scene.toScene3D();
+      gl2Renderer.render(scene3d, camera3d);
+      window.__FRAMES_RENDERED__++;
+      return true;
+    }
+    return false;
+  }
 
   async function renderReadbackToCanvas() {
     const rgba = await engine.renderFrameAsync();
     if (ctx2d && rgba) {
-      const ew = engine.width || initW;
-      const eh = engine.height || initH;
+      const ew = engine.width || viewSize.width;
+      const eh = engine.height || viewSize.height;
       if (canvas.width !== ew || canvas.height !== eh) {
         canvas.width = ew;
         canvas.height = eh;
@@ -748,40 +1022,49 @@ export async function bootHajimiBrawl(ui) {
       );
       window.__FRAMES_RENDERED__++;
     }
-    ui.updateHud({
-      fighterA,
-      fighterB,
-      treeHitsTotal,
-      koCountA,
-      koCountB,
-      backend: engine.isSoftwareFallback ? 'Canvas2D Fallback' : 'WebGPU PBR',
-      autoSpar,
-    });
+    pushHudUpdate();
   }
+
+  // Warm up 1st frame before dismissing loading overlay so there is zero flash of blank canvas!
+  stepWorld(1 / 60);
+  if (!renderSyncHardwareFrame()) {
+    await renderReadbackToCanvas();
+  } else {
+    pushHudUpdate();
+  }
+
+  ui.onLoadProgress?.({
+    percent: 100,
+    loadedMB: '9.2',
+    totalMB: '9.2',
+    stage: `就绪 (${getBackendLabel()})`,
+  });
+  ui.onReady?.(getBackendLabel());
+
+  let lastTs = performance.now();
+  let readbackBusy = false;
+  let manualStepping = false;
 
   function frame(now) {
     if (manualStepping) return;
     const dt = Math.max(0.001, (now - lastTs) / 1000);
     lastTs = now;
-    if (useZeroCopySwapchain && wgpuCanvas) {
+    const instFps = Math.min(120, 1 / Math.max(0.004, dt));
+    smoothedFps = smoothedFps * 0.9 + instFps * 0.1;
+
+    if (renderMode === 'webgpu-swapchain' || renderMode === 'webgl2') {
       stepWorld(dt);
-      engine.renderToCanvas(wgpuCanvas);
-      window.__FRAMES_RENDERED__++;
-      ui.updateHud({
-        fighterA,
-        fighterB,
-        treeHitsTotal,
-        koCountA,
-        koCountB,
-        backend: engine.isSoftwareFallback ? 'Canvas2D Fallback' : 'WebGPU PBR',
-        autoSpar,
-      });
+      renderSyncHardwareFrame();
+      pushHudUpdate();
     } else if (!readbackBusy) {
       readbackBusy = true;
       stepWorld(dt);
       renderReadbackToCanvas()
         .then(() => { readbackBusy = false; })
-        .catch((e) => { console.error(e); readbackBusy = false; });
+        .catch((e) => {
+          reportDiagError('Frame readback', e);
+          readbackBusy = false;
+        });
     }
     requestAnimationFrame(frame);
   }
@@ -793,6 +1076,7 @@ export async function bootHajimiBrawl(ui) {
     fighterA,
     fighterB,
     trees,
+    getBackendLabel,
     stepWorld,
     setManualStepping: (flag) => {
       manualStepping = Boolean(flag);
@@ -807,20 +1091,10 @@ export async function bootHajimiBrawl(ui) {
       for (let i = 0; i < steps; i++) {
         stepWorld(dt);
       }
-      if (useZeroCopySwapchain && wgpuCanvas) {
-        engine.renderToCanvas(wgpuCanvas);
-        window.__FRAMES_RENDERED__++;
-        ui.updateHud({
-          fighterA,
-          fighterB,
-          treeHitsTotal,
-          koCountA,
-          koCountB,
-          backend: engine.isSoftwareFallback ? 'Canvas2D Fallback' : 'WebGPU PBR',
-          autoSpar,
-        });
-      } else {
+      if (!renderSyncHardwareFrame()) {
         await renderReadbackToCanvas();
+      } else {
+        pushHudUpdate();
       }
     },
     performMove: (who, moveKey) => performMove(who === 'B' ? fighterB : fighterA, moveKey),
@@ -835,7 +1109,7 @@ export async function bootHajimiBrawl(ui) {
       const outfit = OUTFIT_PRESETS[index % OUTFIT_PRESETS.length];
       f.currentOutfit = outfit;
       applyOutfitToFighter(f.wardrobe, outfit);
-      ui.onMoveBanner(`👕 ${f.displayName} equipped ${outfit.label}`);
+      ui.onMoveBanner(`👕 ${f.displayName} 换上 ${outfit.label}`);
       return outfit;
     },
     generateNewOutfit: (who, seed) => {
@@ -843,7 +1117,7 @@ export async function bootHajimiBrawl(ui) {
       const outfit = generateRandomOutfitSpec(seed);
       f.currentOutfit = outfit;
       applyOutfitToFighter(f.wardrobe, outfit);
-      ui.onMoveBanner(`✨ Tailored ${outfit.label} for ${f.displayName}!`);
+      ui.onMoveBanner(`✨ 为 ${f.displayName} 实时织造 ${outfit.label}`);
       return outfit;
     },
   };
