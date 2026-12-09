@@ -291,10 +291,13 @@ export async function bootHajimiBrawl(ui) {
     polarRad: 1.24,
     distance: 7.35,
     minDistance: 2.8,
-    maxDistance: 16.5,
+    maxDistance: 21.0,
     minPolarAngle: 0.35,
     maxPolarAngle: Math.PI * 0.485,
   });
+
+  let userZoomHoldTimer = 0;
+  const trackedCenter = [...baseOrbitTarget];
 
   function applyResponsiveFraming(sz, immediate = false) {
     if (sz.isPortrait) {
@@ -337,6 +340,7 @@ export async function bootHajimiBrawl(ui) {
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       if (lastPinchDist > 8 && dist > 8) {
         orbit.dolly(lastPinchDist / dist);
+        userZoomHoldTimer = 3.5;
       }
       lastPinchDist = dist;
     }
@@ -359,6 +363,7 @@ export async function bootHajimiBrawl(ui) {
     (e) => {
       e.preventDefault();
       orbit.onWheel(e.deltaY);
+      userZoomHoldTimer = 3.5;
     },
     { passive: false },
   );
@@ -697,6 +702,10 @@ export async function bootHajimiBrawl(ui) {
     spawnTreeFruit(tree.x, tree.z);
 
     shakeTrauma = Math.min(1.0, shakeTrauma + 0.38);
+    // Kung-fu rebound toward center ring after tree kick so fighters don't camp on the perimeter
+    const tr = Math.hypot(tree.x, tree.z) || 1;
+    attacker.vx -= (tree.x / tr) * 1.75;
+    attacker.vz -= (tree.z / tr) * 1.75;
     ui.onMoveBanner(`🌲 ${attacker.displayName} 踢震 ${tree.name}！落叶飞果 ×${treeHitsTotal}`);
   }
 
@@ -860,6 +869,13 @@ export async function bootHajimiBrawl(ui) {
           f.vz += (dx / dist) * side * 2.2 * dt;
         }
 
+        // Gentle dojo-center pull so skirmishes naturally drift back onto the tatami stage after tree raids
+        const rFromCenter = Math.hypot(f.x, f.z);
+        if (rFromCenter > 1.35) {
+          f.vx -= (f.x / rFromCenter) * 2.35 * dt;
+          f.vz -= (f.z / rFromCenter) * 2.35 * dt;
+        }
+
         if (f.aiDecisionTimer <= 0 && !f.activeMove) {
           if (Math.random() < 0.22) {
             commandTreeRaid(f);
@@ -936,12 +952,38 @@ export async function bootHajimiBrawl(ui) {
       fr.ent.transform.setPosition(fr.x, fr.y, fr.z);
     }
 
+    // Smash-Bros style dual-fighter midpoint tracking + separation-adaptive auto-zoom framing
+    if (userZoomHoldTimer > 0) {
+      userZoomHoldTimer = Math.max(0, userZoomHoldTimer - dt);
+    }
+    const midX = (fighterA.x + fighterB.x) * 0.5;
+    const midZ = (fighterA.z + fighterB.z) * 0.5;
+    const baseY = viewSize.isPortrait ? 0.88 : 1.05;
+    const trackAlpha = 1 - Math.exp(-5.2 * dt);
+    trackedCenter[0] += (midX - trackedCenter[0]) * trackAlpha;
+    trackedCenter[1] += (baseY - trackedCenter[1]) * trackAlpha;
+    trackedCenter[2] += (midZ - 0.12 - trackedCenter[2]) * trackAlpha;
+
+    const sep3D = Math.hypot(fighterA.x - fighterB.x, fighterA.z - fighterB.z);
+    const tanV = Math.tan(camera.fovY * 0.5);
+    const tanH = tanV * Math.max(0.36, viewSize.aspect);
+    const halfSpan = sep3D * 0.5 + (viewSize.isPortrait ? 1.58 : 1.85);
+    const reqDist = Math.max(halfSpan / tanH, (halfSpan * 0.72 + 0.9) / tanV);
+    const minBaseDist = viewSize.isPortrait ? 9.6 : 7.0;
+    const autoGoalDist = Math.min(20.0, Math.max(minBaseDist, reqDist));
+
+    if (userZoomHoldTimer <= 0 && activePointers.size < 2) {
+      orbit.focusOn(trackedCenter, autoGoalDist, false);
+    } else {
+      orbit.focusOn(trackedCenter, undefined, false);
+    }
+
     if (shakeTrauma > 0) {
       shakeTrauma = Math.max(0, shakeTrauma - dt * 2.4);
       const amt = shakeTrauma * shakeTrauma * 0.08;
-      orbit.target[0] = baseOrbitTarget[0] + (Math.random() - 0.5) * amt;
-      orbit.target[1] = baseOrbitTarget[1] + (Math.random() - 0.5) * amt;
-      orbit.target[2] = baseOrbitTarget[2];
+      orbit.target[0] = trackedCenter[0] + (Math.random() - 0.5) * amt;
+      orbit.target[1] = trackedCenter[1] + (Math.random() - 0.5) * amt;
+      orbit.target[2] = trackedCenter[2];
     }
 
     orbit.update(dt);
