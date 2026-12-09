@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hajimi 3D Brawl · Q版动捕双人对打、踢树落叶与实时衣服生成演示 | @holtjs/stage WebGPU</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "@holtjs/stage": "./vendor/stage/index.js",
+          "@holtjs/stage/entity": "./vendor/stage/entity.js",
+          "@holtjs/stage/gltf": "./vendor/stage/gltf.js",
+          "@holtjs/stage/pbr3d": "./vendor/stage/pbr3d.js"
+        }
+      }
+    </script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0f172a;
+        color: #f8fafc;
+        font-family: ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+        user-select: none;
+      }
+      #arena-canvas {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        display: block;
+      }
+      .top-bar {
+        position: fixed;
+        top: 14px;
+        left: 16px;
+        right: 16px;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 14px;
+        z-index: 10;
+        pointer-events: none;
+      }
+      .fighter-card {
+        background: rgba(15, 23, 42, 0.84);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        border-radius: 14px;
+        padding: 10px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .fighter-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      .outfit-tag {
+        font-size: 11px;
+        font-weight: 600;
+        color: #fde68a;
+        background: rgba(245, 158, 11, 0.18);
+        border: 1px solid rgba(251, 191, 36, 0.4);
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .hp-track {
+        width: 100%;
+        height: 10px;
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+      .hp-fill {
+        height: 100%;
+        width: 100%;
+        border-radius: 999px;
+        transition: width 0.14s ease-out;
+      }
+      .hp-a {
+        background: linear-gradient(90deg, #38bdf8, #818cf8);
+      }
+      .hp-b {
+        background: linear-gradient(90deg, #fb7185, #f59e0b);
+      }
+      .center-badge {
+        background: rgba(15, 23, 42, 0.88);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(163, 230, 53, 0.45);
+        border-radius: 14px;
+        padding: 8px 16px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .center-title {
+        font-size: 14px;
+        font-weight: 800;
+        color: #bef264;
+        letter-spacing: 0.02em;
+      }
+      .center-sub {
+        font-size: 11px;
+        color: #cbd5e1;
+      }
+      .action-banner {
+        position: fixed;
+        top: 98px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(15, 23, 42, 0.86);
+        border: 1px solid rgba(251, 191, 36, 0.48);
+        color: #fef3c7;
+        font-size: 13px;
+        font-weight: 700;
+        padding: 6px 16px;
+        border-radius: 999px;
+        z-index: 10;
+        pointer-events: none;
+        white-space: nowrap;
+      }
+      .bottom-dock {
+        position: fixed;
+        bottom: 14px;
+        left: 16px;
+        right: 16px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        z-index: 10;
+      }
+      .panel {
+        background: rgba(15, 23, 42, 0.86);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 14px;
+        padding: 8px 12px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 7px;
+      }
+      .panel-label {
+        font-size: 11px;
+        font-weight: 700;
+        color: #94a3b8;
+        text-transform: uppercase;
+        margin-right: 4px;
+      }
+      button {
+        appearance: none;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(30, 41, 59, 0.9);
+        color: #f8fafc;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 6px 11px;
+        border-radius: 9px;
+        cursor: pointer;
+        transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+      }
+      button:hover {
+        background: rgba(51, 65, 85, 0.95);
+        border-color: rgba(190, 242, 100, 0.65);
+      }
+      button:active {
+        transform: scale(0.97);
+      }
+      .btn-accent {
+        background: rgba(132, 204, 22, 0.22);
+        border-color: rgba(163, 230, 53, 0.65);
+        color: #ecfccb;
+      }
+      .btn-tree {
+        background: rgba(16, 185, 129, 0.22);
+        border-color: rgba(52, 211, 153, 0.65);
+        color: #d1fae5;
+      }
+      .btn-wardrobe {
+        background: rgba(244, 63, 94, 0.22);
+        border-color: rgba(251, 113, 133, 0.65);
+        color: #ffe4e6;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="arena-canvas"></canvas>
+
+    <div class="top-bar">
+      <div class="fighter-card">
+        <div class="fighter-header">
+          <span id="name-a">Hajimi A (Player / Auto)</span>
+          <span class="outfit-tag" id="outfit-a">🔥 Indigo Haori &amp; Oak Bokken</span>
+        </div>
+        <div class="hp-track"><div class="hp-fill hp-a" id="hp-a"></div></div>
+        <div style="display: flex; justify-content: space-between; font-size: 11px; color: #94a3b8">
+          <span id="hp-text-a">HP 100 / 100</span>
+          <span id="combo-a">KO 0</span>
+        </div>
+      </div>
+
+      <div class="center-badge">
+        <div class="center-title">HAJIMI 3D BRAWL · @holtjs/stage</div>
+        <div class="center-sub" id="arena-stats">Initializing WebGPU 3D Dojo…</div>
+      </div>
+
+      <div class="fighter-card">
+        <div class="fighter-header">
+          <span id="name-b">Hajimi B (Dojo Rival)</span>
+          <span class="outfit-tag" id="outfit-b">🧥 Olive Chore Jacket &amp; Tartan</span>
+        </div>
+        <div class="hp-track"><div class="hp-fill hp-b" id="hp-b"></div></div>
+        <div style="display: flex; justify-content: space-between; font-size: 11px; color: #94a3b8">
+          <span id="hp-text-b">HP 100 / 100</span>
+          <span id="combo-b">KO 0</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="action-banner" id="move-banner">⚔️ Loading 12 Optical Combat Mocap Clips &amp; 3D Orchard Dojo…</div>
+
+    <div class="bottom-dock">
+      <div class="panel">
+        <span class="panel-label">Combat &amp; Trees</span>
+        <button class="btn-accent" id="btn-auto">🤖 Auto-Spar: ON</button>
+        <button id="btn-punch">👊 Jab-Cross (J)</button>
+        <button id="btn-kick">🦵 Roundhouse (K)</button>
+        <button id="btn-tornado">🌪️ Tornado 360 (U)</button>
+        <button id="btn-super">⚡ Super Combo (L)</button>
+        <button class="btn-tree" id="btn-tree">🌲 Kick Tree! (E)</button>
+      </div>
+
+      <div class="panel">
+        <span class="panel-label">Outfit Generator</span>
+        <button class="btn-wardrobe" id="btn-gen-a">🎲 Generate Outfit (A)</button>
+        <button class="btn-wardrobe" id="btn-gen-b">🎲 Generate Outfit (B)</button>
+        <button id="btn-preset-gi">🥋 Karate Gi</button>
+        <button id="btn-preset-chore">🧥 Chore Jacket</button>
+        <button id="btn-preset-cyber">⚡ Cyber Blade</button>
+        <button id="btn-preset-sakura">🌸 Sakura Varsity</button>
+      </div>
+    </div>
+
+    <script type="module">
+      import { bootHajimiBrawl } from './src/brawl.js';
+
+      const bannerEl = document.getElementById('move-banner');
+      const statsEl = document.getElementById('arena-stats');
+      const hpAEl = document.getElementById('hp-a');
+      const hpBEl = document.getElementById('hp-b');
+      const hpTextAEl = document.getElementById('hp-text-a');
+      const hpTextBEl = document.getElementById('hp-text-b');
+      const outfitAEl = document.getElementById('outfit-a');
+      const outfitBEl = document.getElementById('outfit-b');
+      const comboAEl = document.getElementById('combo-a');
+      const comboBEl = document.getElementById('combo-b');
+      const autoBtn = document.getElementById('btn-auto');
+
+      const ui = {
+        canvas: document.getElementById('arena-canvas'),
+        setStatus(msg) {
+          statsEl.textContent = msg;
+        },
+        onMoveBanner(text) {
+          bannerEl.textContent = text;
+        },
+        syncAutoBtn(on) {
+          autoBtn.textContent = on ? '🤖 Auto-Spar: ON' : '🎮 Manual Control (WASD+JKL)';
+        },
+        updateHud({ fighterA, fighterB, treeHitsTotal, koCountA, koCountB, backend }) {
+          hpAEl.style.width = `${fighterA.hp}%`;
+          hpBEl.style.width = `${fighterB.hp}%`;
+          hpTextAEl.textContent = `HP ${fighterA.hp} / 100${fighterA.combo > 1 ? ` · ${fighterA.combo} HIT!` : ''}`;
+          hpTextBEl.textContent = `HP ${fighterB.hp} / 100${fighterB.combo > 1 ? ` · ${fighterB.combo} HIT!` : ''}`;
+          outfitAEl.textContent = fighterA.currentOutfit.label;
+          outfitBEl.textContent = fighterB.currentOutfit.label;
+          comboAEl.textContent = `KO ${koCountA}`;
+          comboBEl.textContent = `KO ${koCountB}`;
+          statsEl.textContent = `${backend} · Trees Struck: ${treeHitsTotal} · Drag to Orbit / Wheel Zoom`;
+        },
+      };
+
+      bootHajimiBrawl(ui)
+        .then((game) => {
+          autoBtn.onclick = () => game.toggleAutoSpar();
+          document.getElementById('btn-punch').onclick = () => game.performMove('A', 'punch');
+          document.getElementById('btn-kick').onclick = () => game.performMove('A', 'kick');
+          document.getElementById('btn-tornado').onclick = () => game.performMove('A', 'tornado');
+          document.getElementById('btn-super').onclick = () => game.performMove('A', 'super');
+          document.getElementById('btn-tree').onclick = () => game.strikeNearestTree('A');
+
+          document.getElementById('btn-gen-a').onclick = () => game.generateNewOutfit('A');
+          document.getElementById('btn-gen-b').onclick = () => game.generateNewOutfit('B');
+          document.getElementById('btn-preset-gi').onclick = () => game.setPresetOutfit('A', 0);
+          document.getElementById('btn-preset-chore').onclick = () => game.setPresetOutfit('A', 1);
+          document.getElementById('btn-preset-sakura').onclick = () => game.setPresetOutfit('A', 3);
+          document.getElementById('btn-preset-cyber').onclick = () => game.setPresetOutfit('A', 4);
+        })
+        .catch((err) => {
+          console.error(err);
+          bannerEl.textContent = 'Error: ' + (err && err.message ? err.message : String(err));
+        });
+    </script>
+  </body>
+</html>
