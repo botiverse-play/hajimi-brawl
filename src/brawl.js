@@ -41,9 +41,9 @@ const MOVES = {
   highKick: { clip: 'KOF_10_FightingHighKick', label: '高位劈腿', dmg: 16, hits: [0.28], hitDmgs: [16], duration: 1.45, knock: 3.5, reach: 1.54, arcDeg: 115, limb: 'foot', heavy: true, isSpinKick: true },
   tornado: { clip: 'KOF_01_WushuTornado360', label: '360° 旋风腿', dmg: 20, hits: [0.25, 0.72], hitDmgs: [8, 12], duration: 1.70, knock: 4.0, reach: 1.64, arcDeg: 310, limb: 'foot', heavy: true, isSpinKick: true },
   whirlwind: { clip: 'KOF_04_Whirlwind720Spin', label: '720° 疾风连旋', dmg: 23, hits: [0.22, 0.62, 1.04], hitDmgs: [7, 7, 9], duration: 1.80, knock: 4.3, reach: 1.66, arcDeg: 330, limb: 'foot', heavy: true, isSpinKick: true },
-  sword: { clip: 'KOF_11_SwordSlashFlurry', label: '居合拔刀连斩', dmg: 21, hits: [0.20, 0.55, 0.94], hitDmgs: [6, 6, 9], duration: 1.75, knock: 3.6, reach: 1.78, arcDeg: 220, limb: 'hand', isBlade: true, heavy: true },
+  sword: { clip: 'KOF_11_SwordSlashFlurry', label: '居合拔刀连斩', dmg: 21, hits: [0.20, 0.55, 0.94], hitDmgs: [6, 6, 9], duration: 1.75, knock: 3.9, reach: 1.96, arcDeg: 170, limb: 'hand', isBlade: true, heavy: true },
   super: { clip: 'KOF_00_SuperCombo_Reel', label: '五段必杀终结技!', dmg: 35, hits: [0.18, 0.50, 0.86, 1.24, 1.68], hitDmgs: [5, 5, 6, 6, 13], duration: 2.45, knock: 5.0, reach: 1.74, arcDeg: 300, limb: 'both', heavy: true, isSuper: true },
-  roll: { clip: 'KOF_05_FlyingLeapRoll', label: '飞身翻滚突袭', dmg: 9, hits: [0.28], hitDmgs: [9], duration: 1.25, knock: 1.8, reach: 1.45, arcDeg: 120, limb: 'foot' },
+  roll: { clip: 'KOF_05_FlyingLeapRoll', label: '飞身翻滚切入', dmg: 9, hits: [0.30], hitDmgs: [9], duration: 1.15, knock: 1.4, reach: 1.48, arcDeg: 120, limb: 'foot', isGapCloser: true },
 };
 
 const AI_MOVE_KEYS = ['punch', 'kick', 'hook', 'tornado', 'sideKick', 'highKick', 'whirlwind', 'sword', 'super'];
@@ -780,6 +780,10 @@ export async function bootHajimiBrawl(ui) {
       knockbackTimer: 0,
       drawFlourishTimer: 0,
       evadeCooldown: 0,
+      swordCooldown: id === 'A' ? 0.35 : 1.25,
+      punishCooldown: 0,
+      cqcWindowTimer: 0,
+      clashCooldown: 0,
       orbitDir: id === 'A' ? 1 : -1,
       orbitFlipTimer: 1.5,
       aiDecisionTimer: 0.35,
@@ -891,7 +895,14 @@ export async function bootHajimiBrawl(ui) {
       fighter.wardrobe.kickTrail.clear();
       fighter.wardrobe.kickTrail.emitting = Boolean(spec.isSpinKick);
     }
-    const lunge = spec.heavy ? 2.25 : 1.75;
+    if (moveKey === 'sword') {
+      fighter.swordCooldown = 2.65 + Math.random() * 0.95;
+    } else if (spec.isGapCloser) {
+      fighter.cqcWindowTimer = 2.15;
+    }
+    // Controlled Kendo step-in (`1.18`) for sword slashes so swordsmen hold mid-range spacing instead of ramming chest-to-chest;
+    // crisp dash burst (`3.25`) on `roll` so fighters decisively slip under blade tips into close-quarters punch range!
+    const lunge = spec.isGapCloser ? 3.25 : spec.isBlade ? 1.18 : spec.heavy ? 2.15 : 1.72;
     fighter.vx += Math.sin(fighter.yaw) * lunge;
     fighter.vz += Math.cos(fighter.yaw) * lunge;
     sfx.playWhoosh(spec.heavy ? 0.82 : 1.12, makeSpatialAudio([fighter.x, 1.0, fighter.z]));
@@ -994,6 +1005,10 @@ export async function bootHajimiBrawl(ui) {
     if (f.knockbackTimer > 0) f.knockbackTimer = Math.max(0, f.knockbackTimer - dt);
     if (f.drawFlourishTimer > 0) f.drawFlourishTimer = Math.max(0, f.drawFlourishTimer - dt);
     if (f.evadeCooldown > 0) f.evadeCooldown = Math.max(0, f.evadeCooldown - dt);
+    if (f.swordCooldown > 0) f.swordCooldown = Math.max(0, f.swordCooldown - dt);
+    if (f.punishCooldown > 0) f.punishCooldown = Math.max(0, f.punishCooldown - dt);
+    if (f.cqcWindowTimer > 0) f.cqcWindowTimer = Math.max(0, f.cqcWindowTimer - dt);
+    if (f.clashCooldown > 0) f.clashCooldown = Math.max(0, f.clashCooldown - dt);
     if (f.guardCooldown > 0) f.guardCooldown = Math.max(0, f.guardCooldown - dt);
     if (f.staggerTimer > 0) f.staggerTimer = Math.max(0, f.staggerTimer - dt);
     if (f.parryWindowTimer > 0) f.parryWindowTimer = Math.max(0, f.parryWindowTimer - dt);
@@ -1069,27 +1084,80 @@ export async function bootHajimiBrawl(ui) {
             opp.x,
             0.36,
           );
-          if (inStrikeCone || limbToOpp < 0.92) {
+          // Blade strikes ONLY connect inside the directional forward slash sector (never from omni-directional body proximity!),
+          // whereas close-quarters punches/kicks allow tight limb-contact inside the pocket.
+          const hitConnects = mv.isBlade
+            ? (inStrikeCone && distToOpp >= 0.72)
+            : (inStrikeCone || limbToOpp < 0.88);
+          if (hitConnects) {
             f.nextHitIndex++;
             const isFinalHit = hitIdx === hitList.length - 1;
             const hitDmg = dmgList[Math.min(hitIdx, dmgList.length - 1)] || 10;
             const isHeavyHit = Boolean((mv.heavy && isFinalHit) || hitDmg >= 14);
             const hasWeaponEquipped = Boolean(f.currentOutfit?.weapon && f.currentOutfit.weapon !== 'none');
-            const isBladeStrike = Boolean(mv.isBlade || (mv.isSuper && hasWeaponEquipped));
+            const isBladeStrike = Boolean(mv.isBlade || (mv.isSuper && hasWeaponEquipped && hitIdx >= 3));
 
             const dx = opp.x - f.x;
             const dz = opp.z - f.z;
             const len = Math.hypot(dx, dz) || 1;
             const hitPt = [
-              f.x + (dx / len) * Math.min(0.62, distToOpp * 0.55),
+              f.x + (dx / len) * Math.min(0.72, distToOpp * 0.52),
               0.94,
-              f.z + (dz / len) * Math.min(0.62, distToOpp * 0.55),
+              f.z + (dz / len) * Math.min(0.72, distToOpp * 0.52),
             ];
 
-            // Check if defender (`opp`) is actively Guarding & facing the attacker (`front-hemisphere block`)!
+            // Check if defender (`opp`) is facing the attacker (`front-hemisphere`)
             const oppFwdX = Math.sin(opp.yaw);
             const oppFwdZ = Math.cos(opp.yaw);
             const facingAttacker = (oppFwdX * (-dx / len) + oppFwdZ * (-dz / len)) > -0.25;
+
+            // 0) Simultaneous Blade-on-Blade Clash (`⚔️ 拼刀振飞!`):
+            // Instead of mindlessly poking each other when both swing swords at once, blades deflect off each other with sparks & rebound to neutral spacing!
+            const oppHasWeaponEq = Boolean(opp.currentOutfit?.weapon && opp.currentOutfit.weapon !== 'none');
+            const oppElapsedNow = opp.activeMove ? opp.activeMove.duration - opp.moveTimer : -1;
+            const oppAlsoSwingingBlade = Boolean(
+              oppHasWeaponEq &&
+              opp.activeMove?.isBlade &&
+              oppElapsedNow >= 0.06 &&
+              oppElapsedNow <= 1.08 &&
+              facingAttacker,
+            );
+            if (mv.isBlade && oppAlsoSwingingBlade && f.clashCooldown <= 0 && opp.clashCooldown <= 0) {
+              f.clashCooldown = 0.85;
+              opp.clashCooldown = 0.85;
+              f.activeMove = null;
+              f.moveTimer = 0;
+              opp.activeMove = null;
+              opp.moveTimer = 0;
+              f.staggerTimer = 0.26;
+              opp.staggerTimer = 0.26;
+              f.vx = -(dx / len) * 3.45;
+              f.vz = -(dz / len) * 3.45;
+              opp.vx = (dx / len) * 3.45;
+              opp.vz = (dz / len) * 3.45;
+              f.recoilDirX = -dx / len;
+              f.recoilDirZ = -dz / len;
+              f.recoilVel = 4.6;
+              opp.recoilDirX = dx / len;
+              opp.recoilDirZ = dz / len;
+              opp.recoilVel = 4.6;
+              f.aiDecisionTimer = 0.34 + Math.random() * 0.22;
+              opp.aiDecisionTimer = 0.38 + Math.random() * 0.22;
+
+              sparkPs.burst(34, hitPt);
+              dustPs.burst(8, [f.x, 0.06, f.z]);
+              dustPs.burst(8, [opp.x, 0.06, opp.z]);
+              spawnShockwaveRing(hitPt, dx / len, dz / len, true, [1.0, 0.92, 0.32]);
+              sfx.playParryBell(makeSpatialAudio(hitPt));
+              hitStopTimer = 0.044;
+              hitStopVictim = null;
+              punchZoomOffset = -0.38;
+              shakeTrauma = Math.min(1.0, shakeTrauma + 0.48);
+              emitFloatingPopup([hitPt[0], 1.50, hitPt[2]], '⚔️ 拼刀振飞!', 'crit');
+              ui.onMoveBanner('⚔️ 双刀交锋火花四溅！双方拼刀弹开重回剑道间合！');
+              break;
+            }
+
             if (opp.guardTimer > 0 && opp.staggerTimer <= 0 && facingAttacker) {
               // 1) Perfect Just-Guard Parry (`parryWindowTimer > 0`)!
               if (opp.parryWindowTimer > 0) {
@@ -1289,68 +1357,145 @@ export async function bootHajimiBrawl(ui) {
         const dist = Math.hypot(dx, dz) || 1;
         f.yaw = Math.atan2(dx, dz);
 
-        // Fighting-Game Footsies AI: Neutral Spacing (`1.15m..1.55m`), Lateral Orbit Reversals, Sidestep Evade & Whiff-Punish!
-        // Fighters NEVER randomly abandon their opponent to kick scenery!
+        // Weapon-Aware Fighting-Game Footsies AI (`间合 / Ma-ai`):
+        // 1. Respects the 1.5m–2.08m sword threat zone (never walks blindly onto a drawn blade!).
+        // 2. Separates mid-range Iaido blade control (`1.42m..2.02m`) from close-quarters sheathed boxing/kick CQC (`< 1.38m`).
+        // 3. Unarmed / CQC-seeking fighters stalk outside blade-tip reach (`1.94m..2.22m`), parry/sidestep slashes, and roll-dive inside `< 1.25m` to punish with rapid punches!
         f.orbitFlipTimer -= dt;
         if (f.orbitFlipTimer <= 0) {
           f.orbitDir = Math.random() < 0.5 ? 1 : -1;
-          f.orbitFlipTimer = 1.2 + Math.random() * 1.4;
+          f.orbitFlipTimer = 1.1 + Math.random() * 1.3;
         }
 
-        // Autonomous Cyber-Cricket Reflexes: High-frequency Auto-Guard, Just-Guard Perfect Parry & Sidestep Evade!
+        const myHasWeapon = Boolean(f.currentOutfit?.weapon && f.currentOutfit.weapon !== 'none');
+        const oppHasWeapon = Boolean(opp.currentOutfit?.weapon && opp.currentOutfit.weapon !== 'none');
         const oppElapsed = opp.activeMove ? opp.activeMove.duration - opp.moveTimer : 99;
-        if (!f.activeMove && f.staggerTimer <= 0 && f.guardTimer <= 0 && dist < 1.82 && opp.activeMove && oppElapsed >= 0.03 && oppElapsed < 0.24) {
-          if (f.guardCooldown <= 0 && f.guardStamina >= 22 && Math.random() < 0.54) {
+        const oppSwingingBlade = Boolean(
+          oppHasWeapon &&
+          opp.activeMove &&
+          (opp.activeMove.isBlade || (opp.activeMove.isSuper && oppElapsed >= 1.12)) &&
+          oppElapsed < 1.10,
+        );
+        const oppSwordReady = Boolean(oppHasWeapon && opp.swordCooldown <= 0.45 && opp.staggerTimer <= 0);
+        const mySwordReady = Boolean(myHasWeapon && f.swordCooldown <= 0.35 && f.cqcWindowTimer <= 0);
+        const oppRecoveryOpen = Boolean(
+          opp.staggerTimer > 0 ||
+          (opp.activeMove && opp.moveTimer > 0 && opp.moveTimer < (opp.activeMove.isBlade ? 0.58 : 0.36)),
+        );
+
+        // Autonomous Cyber-Cricket Reflexes: Extended blade-threat recognition radius (`2.08m` vs blades, `1.76m` vs fists/kicks)!
+        const dangerReach = oppSwingingBlade || opp.activeMove?.isBlade ? 2.10 : 1.76;
+        if (
+          !f.activeMove &&
+          f.staggerTimer <= 0 &&
+          f.guardTimer <= 0 &&
+          dist < dangerReach &&
+          opp.activeMove &&
+          oppElapsed >= 0.03 &&
+          oppElapsed < (opp.activeMove.isBlade ? 0.62 : 0.25)
+        ) {
+          const guardChance = opp.activeMove.isBlade ? 0.62 : 0.52;
+          if (f.guardCooldown <= 0 && f.guardStamina >= 20 && Math.random() < guardChance) {
             triggerGuard(f, 0.56);
-          } else if (f.evadeCooldown <= 0 && opp.activeMove.heavy && Math.random() < 0.28) {
-            f.evadeCooldown = 2.1;
+          } else if (f.evadeCooldown <= 0 && (opp.activeMove.heavy || opp.activeMove.isBlade) && Math.random() < 0.42) {
+            f.evadeCooldown = 1.75;
             const sideX = (-dz / dist) * f.orbitDir;
             const sideZ = (dx / dist) * f.orbitDir;
-            f.vx += sideX * 4.2 - (dx / dist) * 1.1;
-            f.vz += sideZ * 4.2 - (dz / dist) * 1.1;
+            // Step outside the blade arc laterally + slight backstep so we never step onto the sword tip!
+            f.vx += sideX * 4.35 - (dx / dist) * (opp.activeMove.isBlade ? 2.15 : 1.05);
+            f.vz += sideZ * 4.35 - (dz / dist) * (opp.activeMove.isBlade ? 2.15 : 1.05);
             dustPs.burst(7, [f.x, 0.06, f.z]);
             sfx.playFootstep(makeSpatialAudio([f.x, 0.1, f.z]));
-            emitFloatingPopup([f.x, 1.42, f.z], '💨 自动侧闪!', 'tree');
+            emitFloatingPopup([f.x, 1.42, f.z], opp.activeMove.isBlade ? '💨 避开刀锋!' : '💨 自动侧闪!', 'tree');
           }
         }
 
-        if (dist > 1.38) {
-          f.vx += (dx / dist) * 8.6 * dt;
-          f.vz += (dz / dist) * 8.6 * dt;
-        } else if (dist < 0.78) {
-          f.vx -= (dx / dist) * 5.2 * dt;
-          f.vz -= (dz / dist) * 5.2 * dt;
-        } else {
-          f.vx += (-dz / dist) * f.orbitDir * 2.8 * dt;
-          f.vz += (dx / dist) * f.orbitDir * 2.8 * dt;
+        // Dynamic Tactical Spacing (`idealMin .. idealMax`) aware of both fighters' weapon ranges:
+        let idealMin = 1.06;
+        let idealMax = 1.40;
+        let lateralSpeed = 2.9;
+        if (!f.activeMove && f.guardTimer <= 0) {
+          if (oppSwingingBlade) {
+            // Respect live swinging blade arc (`2.12m`): back/orbit out of tip range instead of walking onto the blade!
+            idealMin = 2.08;
+            idealMax = 2.38;
+            lateralSpeed = 4.1;
+          } else if (f.cqcWindowTimer > 0 || oppRecoveryOpen) {
+            // Punish / CQC rush window: press deep inside `< 1.18m` pocket where fast fists beat slow sword draws!
+            idealMin = 0.84;
+            idealMax = 1.18;
+            lateralSpeed = 2.4;
+          } else if (!mySwordReady && oppSwordReady) {
+            // Unarmed (or sword-on-cooldown) vs armed swordsman: bait just outside the `1.96m` sword tip!
+            idealMin = 1.92;
+            idealMax = 2.18;
+            lateralSpeed = 3.8;
+          } else if (mySwordReady) {
+            // Armed swordsman with Iaido ready: hold mid-range Kendo Ma-ai (`1.58m..1.90m`)!
+            idealMin = 1.58;
+            idealMax = 1.90;
+            lateralSpeed = 3.2;
+          }
+
+          if (dist > idealMax) {
+            f.vx += (dx / dist) * 8.4 * dt;
+            f.vz += (dz / dist) * 8.4 * dt;
+          } else if (dist < idealMin) {
+            const retreatAccel = oppSwingingBlade ? 9.2 : 5.8;
+            f.vx -= (dx / dist) * retreatAccel * dt;
+            f.vz -= (dz / dist) * retreatAccel * dt;
+          }
+          if (dist >= idealMin - 0.18 && dist <= idealMax + 0.32) {
+            f.vx += (-dz / dist) * f.orbitDir * lateralSpeed * dt;
+            f.vz += (dx / dist) * f.orbitDir * lateralSpeed * dt;
+          }
         }
 
         // Gentle center-ring pressure so neutral footsies naturally gravitate around the tatami centerpiece
         const rFromCenter = Math.hypot(f.x, f.z);
-        if (rFromCenter > 2.15) {
+        if (rFromCenter > 2.25) {
           f.vx -= (f.x / rFromCenter) * 2.6 * dt;
           f.vz -= (f.z / rFromCenter) * 2.6 * dt;
         }
 
-        const oppVulnerable = Boolean(
-          opp.staggerTimer > 0 || (opp.activeMove && opp.moveTimer > 0 && opp.moveTimer < 0.38),
-        );
-        if ((f.aiDecisionTimer <= 0 || oppVulnerable) && !f.activeMove && f.guardTimer <= 0 && f.staggerTimer <= 0) {
-          if (dist < 1.68) {
-            const hasWeapon = Boolean(f.currentOutfit?.weapon && f.currentOutfit.weapon !== 'none');
-            const pool = hasWeapon
-              ? ['sword', 'punch', 'kick', 'sword', 'tornado', 'hook', 'super']
-              : AI_MOVE_KEYS.filter((k) => k !== 'sword');
-            const pickMove = oppVulnerable
-              ? (hasWeapon ? 'sword' : 'punch')
-              : pool[Math.floor(Math.random() * pool.length)];
-            performMove(f, pickMove);
-            f.aiDecisionTimer = 0.78 + Math.random() * 0.62;
-          } else if (dist > 2.25 && Math.random() < 0.45) {
+        const canWhiffPunish = oppRecoveryOpen && f.punishCooldown <= 0;
+        if ((f.aiDecisionTimer <= 0 || canWhiffPunish) && !f.activeMove && f.guardTimer <= 0 && f.staggerTimer <= 0) {
+          if (canWhiffPunish) {
+            f.punishCooldown = 0.95;
+          }
+
+          if (dist < 1.38) {
+            // 1) Inner CQC Pocket (`< 1.38m`): Keep sword sheathed and throw crisp close-quarters punches, hooks & kicks!
+            const cqcPool = ['punch', 'hook', 'kick', 'sideKick', 'punch', 'highKick', 'super'];
+            const pickCqc = canWhiffPunish
+              ? (Math.random() < 0.55 ? 'punch' : 'hook')
+              : cqcPool[Math.floor(Math.random() * cqcPool.length)];
+            performMove(f, pickCqc);
+            f.aiDecisionTimer = 0.62 + Math.random() * 0.48;
+          } else if (dist <= 2.02) {
+            // 2) Mid-Range Sword Ma-ai (`1.38m .. 2.02m`):
+            if (myHasWeapon && f.swordCooldown <= 0 && !oppSwingingBlade && Math.random() < (canWhiffPunish ? 0.72 : 0.58)) {
+              // Sweet-spot Iaido 3-cut draw slash!
+              performMove(f, 'sword');
+              f.aiDecisionTimer = 0.82 + Math.random() * 0.55;
+            } else if (!oppSwingingBlade && (oppRecoveryOpen || !oppSwordReady || Math.random() < 0.52)) {
+              // Close the gap past blade tip into CQC punch pocket (`roll`), or commit a long-reach spinning kick!
+              const entryPool = dist > 1.66
+                ? ['roll', 'roll', 'tornado', 'whirlwind']
+                : ['roll', 'kick', 'tornado', 'sideKick', 'whirlwind'];
+              const pickMid = entryPool[Math.floor(Math.random() * entryPool.length)];
+              performMove(f, pickMid);
+              f.aiDecisionTimer = pickMid === 'roll' ? 0.35 : 0.74 + Math.random() * 0.52;
+            } else {
+              // Hold footsies outside opponent's ready sword tip for a beat instead of throwing short punches at air!
+              f.aiDecisionTimer = 0.24;
+            }
+          } else if (dist <= 2.52 && !oppSwingingBlade && (canWhiffPunish || Math.random() < 0.44)) {
+            // 3) Outer Footsies Gap-Closer (`2.02m .. 2.52m`): Roll-dash inside!
             performMove(f, 'roll');
-            f.aiDecisionTimer = 0.75;
+            f.aiDecisionTimer = 0.42;
           } else {
-            f.aiDecisionTimer = 0.22;
+            f.aiDecisionTimer = 0.20;
           }
         }
       }
@@ -1508,14 +1653,29 @@ export async function bootHajimiBrawl(ui) {
 
     engine.update(dt);
 
-    // Sync Iaido Hip-Scabbard Sheathing & Drawn-Blade Head-Clearance Grip AFTER Animator + SpringBone3D + LookAtIk3D!
+    // Sync Iaido Hip-Scabbard Sheathing & 3-Stroke Slash-Arc Grip AFTER Animator + SpringBone3D + LookAtIk3D!
+    // Blade is ONLY unsheathed during active cut windows (`0.06..1.10s` of `sword`, or final finisher `1.18..1.92s` of `super`)
+    // and immediately re-sheathes into the hip `Saya` during recovery & close-quarters fist combat!
     scene.updateWorldMatrices();
     for (const f of [fighterA, fighterB]) {
       const hasWeapon = Boolean(f.currentOutfit?.weapon && f.currentOutfit.weapon !== 'none');
-      const isBladeDrawn =
-        hasWeapon &&
-        Boolean(f.drawFlourishTimer > 0 || f.activeMove?.isBlade || f.activeMove?.isSuper);
-      syncFighterWeaponPose(f.wardrobe, f.yaw, isBladeDrawn);
+      const mv = f.activeMove;
+      const elapsed = mv ? mv.duration - f.moveTimer : -1;
+      let isBladeDrawn = false;
+      let slashElapsed = -1;
+      if (hasWeapon) {
+        if (mv?.isBlade && elapsed >= 0.05 && elapsed <= 1.12) {
+          isBladeDrawn = true;
+          slashElapsed = elapsed;
+        } else if (mv?.isSuper && elapsed >= 1.18 && elapsed <= 1.94) {
+          isBladeDrawn = true;
+          slashElapsed = ((elapsed - 1.18) / 0.76) * 1.06 + 0.06;
+        } else if (!mv && f.drawFlourishTimer > 0) {
+          isBladeDrawn = true;
+          slashElapsed = -1;
+        }
+      }
+      syncFighterWeaponPose(f.wardrobe, f.yaw, isBladeDrawn, slashElapsed);
     }
   }
 
