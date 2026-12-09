@@ -584,11 +584,17 @@ export function applyOutfitToFighter(wardrobe, outfit) {
 }
 
 /**
- * Updates Iaido weapon sheathing & world-space drawn-blade grip alignment with analytical
+ * Updates Iaido weapon sheathing & world-space 3-stroke slash-arc alignment with analytical
  * Head-Sphere (`r = 0.34m`) & Chest-Sphere (`r = 0.25m`) clearance repulsion so the sword
- * NEVER clips through the fighter's head or torso at any animation frame!
+ * sweeps authentic wide lateral/diagonal crescent arcs (never poking straight forward like a lance)
+ * and NEVER clips through the fighter's head or torso at any animation frame!
+ *
+ * @param {object} wardrobe
+ * @param {number} fighterYaw
+ * @param {boolean} isBladeDrawn
+ * @param {number} [slashElapsed=-1] - Elapsed seconds inside active blade move (`< 0` = side ready flourish)
  */
-export function syncFighterWeaponPose(wardrobe, fighterYaw, isBladeDrawn) {
+export function syncFighterWeaponPose(wardrobe, fighterYaw, isBladeDrawn, slashElapsed = -1) {
   const rig = wardrobe?.weaponRig;
   if (!rig) return;
 
@@ -616,25 +622,60 @@ export function syncFighterWeaponPose(wardrobe, fighterYaw, isBladeDrawn) {
 
   const fwdX = Math.sin(fighterYaw);
   const fwdZ = Math.cos(fighterYaw);
+  // Horizontal perpendicular axis in XZ plane (`fwd x up` in right-handed Stage coords)
+  const sideX = fwdZ;
+  const sideZ = -fwdX;
 
-  // Outward forearm extension vector + forward slash bias
+  // Live forearm extension unit vector
   let ax = hp[0] - fp[0];
   let ay = hp[1] - fp[1];
   let az = hp[2] - fp[2];
   const al = Math.hypot(ax, ay, az) || 1;
   ax /= al; ay /= al; az /= al;
 
-  let dx = ax * 0.68 + fwdX * 0.65;
-  let dy = ay * 0.45 + 0.14;
-  let dz = az * 0.68 + fwdZ * 0.65;
+  // Analytical 3-Stroke Iaido Slash Trajectory (eliminates static straight-forward bayonet poking!):
+  // - Flourish (`slashElapsed < 0`): Side Waki-Gamae diagonal ready guard (`azimuth = +0.92 rad`)
+  // - Cut 1 (`0.06..0.42s`): Rising Gyaku-Kesagiri from left hip scabbard (`-1.28 rad, -0.36`) -> high right (`+1.16 rad, +0.48`)
+  // - Cut 2 (`0.42..0.76s`): Diagonal Kesagiri from high right (`+1.16 rad, +0.46`) -> low left (`-1.18 rad, -0.30`)
+  // - Cut 3 (`0.76..1.12s`): Wide Horizontal-Overhead Finisher (`-1.02 rad, +0.56`) -> (`+0.96 rad, -0.18`)
+  let azim = 0.92;
+  let elev = 0.34;
+  if (slashElapsed >= 0) {
+    const smooth = (u) => {
+      const c = Math.max(0, Math.min(1, u));
+      return c * c * (3 - 2 * c);
+    };
+    if (slashElapsed < 0.42) {
+      const s = smooth((slashElapsed - 0.06) / 0.36);
+      azim = -1.28 + 2.44 * s;
+      elev = -0.36 + 0.84 * s;
+    } else if (slashElapsed < 0.76) {
+      const s = smooth((slashElapsed - 0.42) / 0.34);
+      azim = 1.16 - 2.34 * s;
+      elev = 0.46 - 0.76 * s;
+    } else {
+      const s = smooth((slashElapsed - 0.76) / 0.36);
+      azim = -1.02 + 1.98 * s;
+      elev = 0.56 - 0.74 * s;
+    }
+  }
+
+  const cosE = Math.cos(elev);
+  const arcX = (fwdX * Math.cos(azim) + sideX * Math.sin(azim)) * cosE;
+  const arcY = Math.sin(elev);
+  const arcZ = (fwdZ * Math.cos(azim) + sideZ * Math.sin(azim)) * cosE;
+
+  let dx = arcX * 0.82 + ax * 0.24;
+  let dy = arcY * 0.82 + ay * 0.20 + 0.06;
+  let dz = arcZ * 0.82 + az * 0.24;
   let dl = Math.hypot(dx, dy, dz) || 1;
   dx /= dl; dy /= dl; dz /= dl;
 
-  // Enforce strict obtuse outward-hemisphere projection against Head (`dot <= -0.20`) & Chest (`dot <= -0.10`)
+  // Enforce strict obtuse outward-hemisphere projection against Head (`dot <= -0.24`) & Chest (`dot <= -0.12`)
   // so every point along the blade shaft moves strictly AWAY from the fighter's skull & torso!
   for (const [cx, cy, cz, minOutwardDot] of [
-    [headP[0], headP[1] + 0.08, headP[2], 0.22],
-    [chestP[0], chestP[1], chestP[2], 0.10],
+    [headP[0], headP[1] + 0.08, headP[2], 0.24],
+    [chestP[0], chestP[1], chestP[2], 0.12],
   ]) {
     let ux = cx - hp[0];
     let uy = cy - hp[1];
@@ -656,8 +697,10 @@ export function syncFighterWeaponPose(wardrobe, fighterYaw, isBladeDrawn) {
     rig.sheathedHiltRoot.transform.setScale(0, 0, 0);
     rig.drawnRoot.transform.setScale(1, 1, 1);
     rig.swordTrail.clear();
-    rig.swordTrail.emitting = true;
+    rig.swordTrail.emitting = slashElapsed >= 0;
     rig.wasDrawn = true;
+  } else {
+    rig.swordTrail.emitting = slashElapsed >= 0;
   }
 
   // Note: In right-handed Stage `lookAt(target)`, local `-Z` faces `target`, so looking at `hp - dir` aligns local `+Z` blade along `+dir`!
