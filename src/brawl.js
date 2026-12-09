@@ -64,8 +64,8 @@ function computeViewportSize(isSwAdapter) {
   const isPortrait = aspect < 0.95;
   const isMobile = cssW < 768 || cssH < 520;
   const rawDpr = window.devicePixelRatio || 1;
-  const dpr = isSwAdapter ? 1.0 : Math.min(rawDpr, isMobile ? 1.65 : 2.0);
-  const maxLongEdge = isSwAdapter ? 960 : (isMobile ? 1280 : 1920);
+  const dpr = isSwAdapter ? 1.0 : Math.min(rawDpr, isMobile ? 1.35 : 1.75);
+  const maxLongEdge = isSwAdapter ? 960 : (isMobile ? 1080 : 1920);
   const scale = Math.min(dpr, maxLongEdge / Math.max(cssW, cssH));
   return {
     cssW,
@@ -147,7 +147,7 @@ export async function bootHajimiBrawl(ui) {
   ui.onLoadProgress?.({
     percent: 4,
     loadedMB: '0.0',
-    totalMB: '1.8',
+    totalMB: '1.6',
     stage: '正在初始化 3D 硬件渲染管线 (WebGPU / WebGL2)…',
   });
 
@@ -262,14 +262,14 @@ export async function bootHajimiBrawl(ui) {
     mieCoefficient: 0.004,
     mieDirectionalG: 0.80,
     clouds: {
-      enabled: true,
+      enabled: !viewSize.isMobile,
       coverage: 0.36,
       speed: 0.015,
       altitude: 1.0,
     },
   };
   scene.bloom = {
-    enabled: true,
+    enabled: !viewSize.isMobile,
     threshold: 1.05,
     intensity: 0.32,
   };
@@ -531,15 +531,15 @@ export async function bootHajimiBrawl(ui) {
     };
   });
 
-  // Particle Systems: Combat Hit-Sparks, Sliding Foot Dust, Falling Petals/Leaves, and Wood Chips
+  // Particle Systems: Combat Hit-Sparks, Sliding Foot Dust, Falling Petals/Leaves, and Wood Chips (mobile-friendly fill-rate budgets!)
   const sparkEnt = scene.createRootEntity('CombatHitSparks');
   const sparkPs = sparkEnt.addComponent(ParticleSystem3D);
-  sparkPs.maxParticles = 480;
+  sparkPs.maxParticles = 200;
   sparkPs.emissionRate = 0;
   sparkPs.simulationSpace = 'world';
-  sparkPs.startLifetime = [0.18, 0.44];
-  sparkPs.startSpeed = [4.2, 10.8];
-  sparkPs.startSize = [0.08, 0.18];
+  sparkPs.startLifetime = [0.16, 0.36];
+  sparkPs.startSpeed = [4.2, 10.2];
+  sparkPs.startSize = [0.06, 0.14];
   sparkPs.endSize = [0.015, 0.03];
   sparkPs.gravity = [0, -8.5, 0];
   sparkPs.startColor = [1.0, 0.92, 0.36, 1.0];
@@ -549,15 +549,15 @@ export async function bootHajimiBrawl(ui) {
 
   const dustEnt = scene.createRootEntity('FootSlideDust');
   const dustPs = dustEnt.addComponent(ParticleSystem3D);
-  dustPs.maxParticles = 260;
+  dustPs.maxParticles = 100;
   dustPs.emissionRate = 0;
   dustPs.simulationSpace = 'world';
-  dustPs.startLifetime = [0.28, 0.58];
-  dustPs.startSpeed = [1.1, 3.2];
-  dustPs.startSize = [0.10, 0.22];
-  dustPs.endSize = [0.22, 0.36];
+  dustPs.startLifetime = [0.22, 0.44];
+  dustPs.startSpeed = [1.1, 2.8];
+  dustPs.startSize = [0.06, 0.13];
+  dustPs.endSize = [0.12, 0.22];
   dustPs.gravity = [0, 0.65, 0];
-  dustPs.startColor = [0.92, 0.86, 0.72, 0.75];
+  dustPs.startColor = [0.92, 0.86, 0.72, 0.68];
   dustPs.endColor = [0.85, 0.80, 0.68, 0.0];
   dustPs.coneAngleRad = Math.PI * 0.75;
   dustPs.play();
@@ -789,18 +789,18 @@ export async function bootHajimiBrawl(ui) {
 
   ui.onLoadProgress?.({
     percent: 91,
-    loadedMB: '1.8',
-    totalMB: '1.8',
+    loadedMB: '1.6',
+    totalMB: '1.6',
     stage: '正在织造双人服装纹理与装配 18 骨骼蒙皮…',
   });
   const fighterA = await spawnFighter('A', '哈基米 A', -1.05, 0.25, Math.PI * 0.5, OUTFIT_PRESETS[2]);
   ui.onLoadProgress?.({
     percent: 96,
-    loadedMB: '1.8',
-    totalMB: '1.8',
+    loadedMB: '1.6',
+    totalMB: '1.6',
     stage: '正在首帧预热道场光影…',
   });
-  const fighterB = await spawnFighter('B', '哈基米 B', 1.05, 0.25, -Math.PI * 0.5, OUTFIT_PRESETS[1]);
+  const fighterB = await spawnFighter('B', '哈基米 B', 1.05, 0.25, -Math.PI * 0.5, OUTFIT_PRESETS[4]);
   fighterA.lookAtIk.targetEntity = fighterB.anchor;
   fighterB.lookAtIk.targetEntity = fighterA.anchor;
 
@@ -821,6 +821,10 @@ export async function bootHajimiBrawl(ui) {
   }
 
   let autoSpar = true;
+  let brawlSpeed = 1.0;
+  let autoOrbit = false;
+  let hudDirty = true;
+  let hudRefreshTimer = 0;
   let hitStopTimer = 0;
   let hitStopVictim = null;
   let hitStopPhase = 0;
@@ -953,15 +957,10 @@ export async function bootHajimiBrawl(ui) {
   }
 
   const keys = new Set();
-  window.addEventListener('keydown', (e) => {
+    window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     keys.add(k);
-    if (k === ' ' || k === 'g') { e.preventDefault(); autoSpar = false; ui.syncAutoBtn(autoSpar); triggerGuard(fighterA, 0.75); }
-    else if (k === 'j') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'punch'); }
-    else if (k === 'k') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'kick'); }
-    else if (k === 'l') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'super'); }
-    else if (k === 'u') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'tornado'); }
-    else if (k === 'e') { commandTreeRaid(fighterA); }
+    if (k === 'e') { commandTreeRaid(fighterA); }
   });
   window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 
@@ -1003,14 +1002,21 @@ export async function bootHajimiBrawl(ui) {
       const isParryWin = f.parryWindowTimer > 0;
       const pulse = isParryWin ? 1.06 : 0.96;
       f.shieldRoot.transform.setScale(pulse, pulse, pulse);
-      f.shieldDiscMat.color = isParryWin ? [1.0, 0.88, 0.30] : [0.22, 0.78, 1.0];
-      f.shieldDiscMat.emissive = isParryWin ? [1.0, 0.80, 0.20] : [0.16, 0.68, 1.0];
-      f.shieldRimMat.color = isParryWin ? [1.0, 0.96, 0.55] : [0.55, 0.92, 1.0];
-      f.shieldRimMat.emissive = isParryWin ? [1.0, 0.88, 0.32] : [0.35, 0.88, 1.0];
+      if (f.shieldWasParry !== isParryWin) {
+        f.shieldWasParry = isParryWin;
+        f.shieldDiscMat.color = isParryWin ? [1.0, 0.88, 0.30] : [0.22, 0.78, 1.0];
+        f.shieldDiscMat.emissive = isParryWin ? [1.0, 0.80, 0.20] : [0.16, 0.68, 1.0];
+        f.shieldRimMat.color = isParryWin ? [1.0, 0.96, 0.55] : [0.55, 0.92, 1.0];
+        f.shieldRimMat.emissive = isParryWin ? [1.0, 0.88, 0.32] : [0.35, 0.88, 1.0];
+      }
     } else {
-      f.shieldRoot.transform.setScale(0, 0, 0);
+      if (f.shieldWasVisible) {
+        f.shieldRoot.transform.setScale(0, 0, 0);
+        f.shieldWasVisible = false;
+      }
       f.guardStamina = Math.min(100, f.guardStamina + 18 * dt);
     }
+    if (f.guardTimer > 0) f.shieldWasVisible = true;
 
     // Relax LookAtIk3D during spinning 360/720 flips so full-body spins stay unconstrained
     const isSpinning = Boolean(f.activeMove?.isSpinKick || f.activeMove?.isSuper);
@@ -1041,7 +1047,6 @@ export async function bootHajimiBrawl(ui) {
       const dmgList = mv?.hitDmgs || [mv?.dmg || 12];
 
       if (mv && elapsed >= 0.16 && elapsed <= mv.duration - 0.22) {
-        scene.updateWorldMatrices();
         const sp = getStrikeWorldPoint(f);
         const distToOpp = Math.hypot(opp.x - f.x, opp.z - f.z);
         const limbToOpp = Math.hypot(opp.x - sp[0], opp.z - sp[2]);
@@ -1103,17 +1108,18 @@ export async function bootHajimiBrawl(ui) {
                 f.flashTimer = 0.16;
                 setFighterFlash(f, 2.1);
 
-                sparkPs.burst(72, hitPt);
+                sparkPs.burst(28, hitPt);
                 spawnShockwaveRing(hitPt, -dx / len, -dz / len, true, [1.0, 0.90, 0.25]);
                 sfx.playParryBell(makeSpatialAudio(hitPt));
-                hitStopTimer = 0.14;
+                hitStopTimer = 0.048;
                 hitStopVictim = f;
                 hitStopPhase = 0;
-                punchZoomOffset = -0.58;
-                shakeTrauma = Math.min(1.0, shakeTrauma + 0.65);
-                opp.aiDecisionTimer = 0.04; // Instant counter-punish opportunity!
+                punchZoomOffset = -0.45;
+                shakeTrauma = Math.min(1.0, shakeTrauma + 0.55);
+                hudDirty = true;
+                opp.aiDecisionTimer = 0.03; // Instant autonomous counter-punish!
                 emitFloatingPopup([opp.x, 1.54, opp.z], '⚡ 精准弹反!', 'crit');
-                ui.onMoveBanner(`⚡ ${opp.displayName} 精准弹反！震退 ${f.displayName} 打出反击大硬直！`);
+                ui.onMoveBanner(`⚡ ${opp.displayName} 自动看破弹反！震退 ${f.displayName} 顺势反击！`);
                 break;
               }
 
@@ -1134,12 +1140,13 @@ export async function bootHajimiBrawl(ui) {
                 opp.recoilVel = 6.0;
                 opp.flashTimer = 0.16;
                 setFighterFlash(opp, 2.0);
-                sparkPs.burst(65, hitPt);
+                sparkPs.burst(26, hitPt);
                 spawnShockwaveRing(hitPt, dx / len, dz / len, true, [1.0, 0.28, 0.22]);
                 sfx.playHit({ heavy: true, isBlade: isBladeStrike, spatial: makeSpatialAudio(hitPt) });
-                hitStopTimer = 0.125;
+                hitStopTimer = 0.048;
                 hitStopVictim = opp;
-                shakeTrauma = Math.min(1.0, shakeTrauma + 0.68);
+                shakeTrauma = Math.min(1.0, shakeTrauma + 0.55);
+                hudDirty = true;
                 emitFloatingPopup([opp.x, 1.54, opp.z], `💔 破防! -${crushDmg}`, 'crit');
                 ui.onMoveBanner(`💔 ${f.displayName} 重击震碎护盾，${opp.displayName} 破防硬直！`);
                 continue;
@@ -1150,13 +1157,14 @@ export async function bootHajimiBrawl(ui) {
               opp.hp = Math.max(1, opp.hp - chipDmg);
               opp.vx += (dx / len) * mv.knock * 0.55;
               opp.vz += (dz / len) * mv.knock * 0.55;
-              dustPs.burst(16, [opp.x, 0.06, opp.z]);
-              sparkPs.burst(22, hitPt);
+              dustPs.burst(8, [opp.x, 0.06, opp.z]);
+              sparkPs.burst(14, hitPt);
               spawnShockwaveRing(hitPt, dx / len, dz / len, false, [0.28, 0.85, 1.0]);
               sfx.playGuardBlock(makeSpatialAudio(hitPt));
-              hitStopTimer = 0.055;
+              hitStopTimer = 0.028;
               hitStopVictim = null;
-              shakeTrauma = Math.min(1.0, shakeTrauma + 0.24);
+              shakeTrauma = Math.min(1.0, shakeTrauma + 0.20);
+              hudDirty = true;
               emitFloatingPopup([opp.x, 1.48, opp.z], `🛡️ 格挡 -${chipDmg}`, 'tree');
               continue;
             }
@@ -1188,8 +1196,8 @@ export async function bootHajimiBrawl(ui) {
             opp.recoilDirZ = dz / len;
             opp.recoilVel = isHeavyHit ? 5.8 : 3.6;
 
-            sparkPs.burst(isHeavyHit ? 62 : 34, hitPt);
-            dustPs.burst(isHeavyHit ? 22 : 10, [opp.x, 0.08, opp.z]);
+            sparkPs.burst(isHeavyHit ? 28 : 16, hitPt);
+            dustPs.burst(isHeavyHit ? 10 : 5, [opp.x, 0.08, opp.z]);
             spawnShockwaveRing(
               hitPt,
               dx / len,
@@ -1210,12 +1218,13 @@ export async function bootHajimiBrawl(ui) {
               spatial: makeSpatialAudio(hitPt),
             });
 
-            // Sakurai asymmetric hit-stop: freeze world while vibrating victim!
-            hitStopTimer = mv.isSuper && isFinalHit ? 0.165 : isHeavyHit ? 0.115 : 0.068;
+            // Crisp micro hit-stop: punchy impact without interrupting frame smoothness!
+            hitStopTimer = mv.isSuper && isFinalHit ? 0.065 : isHeavyHit ? 0.042 : 0.024;
             hitStopVictim = opp;
             hitStopPhase = 0;
-            punchZoomOffset = isHeavyHit ? -0.68 : -0.28;
-            shakeTrauma = Math.min(1.0, shakeTrauma + (isHeavyHit ? 0.68 : 0.36));
+            punchZoomOffset = isHeavyHit ? -0.52 : -0.22;
+            shakeTrauma = Math.min(1.0, shakeTrauma + (isHeavyHit ? 0.52 : 0.28));
+            hudDirty = true;
 
             const popLabel =
               opp.hp <= 0
@@ -1231,8 +1240,8 @@ export async function bootHajimiBrawl(ui) {
               if (f.id === 'A') koCountA++;
               else koCountB++;
               sfx.playKo();
-              koSlowMoTimer = 0.48;
-              ui.onMoveBanner(`🏆 K.O.！${f.displayName} 重击终结本局！`);
+              koSlowMoTimer = 0.26;
+              ui.onMoveBanner(`🏆 K.O.！${f.displayName} 重击终结本局！自动开启下一局对决！`);
               opp.hp = opp.maxHp;
               f.hp = Math.min(f.maxHp, f.hp + 35);
             }
@@ -1259,24 +1268,7 @@ export async function bootHajimiBrawl(ui) {
       }
     }
 
-    if (isManualPlayer) {
-      let mx = 0;
-      let mz = 0;
-      if (keys.has('w') || keys.has('arrowup')) mz -= 1;
-      if (keys.has('s') || keys.has('arrowdown')) mz += 1;
-      if (keys.has('a') || keys.has('arrowleft')) mx -= 1;
-      if (keys.has('d') || keys.has('arrowright')) mx += 1;
-      if (mx !== 0 || mz !== 0) {
-        autoSpar = false;
-        ui.syncAutoBtn(autoSpar);
-        const ml = Math.hypot(mx, mz);
-        f.vx += (mx / ml) * 14 * dt;
-        f.vz += (mz / ml) * 14 * dt;
-        f.yaw = Math.atan2(mx, mz);
-      }
-    }
-
-    if (!isManualPlayer || autoSpar) {
+    if (autoSpar) {
       f.aiDecisionTimer -= dt;
       if (f.treeTarget) {
         const dx = f.treeTarget.x - f.x;
@@ -1305,20 +1297,20 @@ export async function bootHajimiBrawl(ui) {
           f.orbitFlipTimer = 1.2 + Math.random() * 1.4;
         }
 
-        // Reactive Guard / Parry OR Lateral Sidestep Dodge when opponent winds up an attack!
+        // Autonomous Cyber-Cricket Reflexes: High-frequency Auto-Guard, Just-Guard Perfect Parry & Sidestep Evade!
         const oppElapsed = opp.activeMove ? opp.activeMove.duration - opp.moveTimer : 99;
-        if (!f.activeMove && f.staggerTimer <= 0 && f.guardTimer <= 0 && dist < 1.75 && opp.activeMove && oppElapsed < 0.22) {
-          if (f.guardCooldown <= 0 && f.guardStamina >= 25 && Math.random() < 0.34) {
-            triggerGuard(f, 0.58);
-          } else if (f.evadeCooldown <= 0 && opp.activeMove.heavy && Math.random() < 0.24) {
-            f.evadeCooldown = 2.4;
+        if (!f.activeMove && f.staggerTimer <= 0 && f.guardTimer <= 0 && dist < 1.82 && opp.activeMove && oppElapsed >= 0.03 && oppElapsed < 0.24) {
+          if (f.guardCooldown <= 0 && f.guardStamina >= 22 && Math.random() < 0.54) {
+            triggerGuard(f, 0.56);
+          } else if (f.evadeCooldown <= 0 && opp.activeMove.heavy && Math.random() < 0.28) {
+            f.evadeCooldown = 2.1;
             const sideX = (-dz / dist) * f.orbitDir;
             const sideZ = (dx / dist) * f.orbitDir;
             f.vx += sideX * 4.2 - (dx / dist) * 1.1;
             f.vz += sideZ * 4.2 - (dz / dist) * 1.1;
-            dustPs.burst(14, [f.x, 0.06, f.z]);
+            dustPs.burst(7, [f.x, 0.06, f.z]);
             sfx.playFootstep(makeSpatialAudio([f.x, 0.1, f.z]));
-            emitFloatingPopup([f.x, 1.42, f.z], '💨 侧闪!', 'tree');
+            emitFloatingPopup([f.x, 1.42, f.z], '💨 自动侧闪!', 'tree');
           }
         }
 
@@ -1463,13 +1455,16 @@ export async function bootHajimiBrawl(ui) {
       orbit.target[2] = trackedCenter[2];
     }
 
+    if (autoOrbit && activePointers.size === 0) {
+      orbit.azimuthRad += clampedRaw * 0.28;
+    }
     orbit.update(clampedRaw);
 
     if (hitStopTimer > 0) {
       hitStopTimer -= clampedRaw;
       if (hitStopVictim) {
         hitStopPhase += clampedRaw * 210;
-        const jit = Math.sin(hitStopPhase) * 0.068;
+        const jit = Math.sin(hitStopPhase) * 0.055;
         hitStopVictim.anchor.transform.setPosition(
           hitStopVictim.x - hitStopVictim.recoilDirZ * jit,
           0,
@@ -1483,10 +1478,10 @@ export async function bootHajimiBrawl(ui) {
       return;
     }
 
-    let timeScale = 1.0;
+    let timeScale = brawlSpeed;
     if (koSlowMoTimer > 0) {
       koSlowMoTimer = Math.max(0, koSlowMoTimer - clampedRaw);
-      timeScale = 0.24;
+      timeScale = 0.42;
     }
     const dt = clampedRaw * timeScale;
 
@@ -1611,8 +1606,8 @@ export async function bootHajimiBrawl(ui) {
 
   ui.onLoadProgress?.({
     percent: 100,
-    loadedMB: '1.8',
-    totalMB: '1.8',
+    loadedMB: '1.6',
+    totalMB: '1.6',
     stage: `就绪 (${getBackendLabel()})`,
   });
   ui.onReady?.(getBackendLabel());
@@ -1631,7 +1626,12 @@ export async function bootHajimiBrawl(ui) {
     if (renderMode === 'webgpu-swapchain' || renderMode === 'webgl2') {
       stepWorld(dt);
       renderSyncHardwareFrame();
-      pushHudUpdate();
+      hudRefreshTimer += dt;
+      if (hudDirty || hudRefreshTimer >= 0.16) {
+        hudDirty = false;
+        hudRefreshTimer = 0;
+        pushHudUpdate();
+      }
     } else if (!readbackBusy) {
       readbackBusy = true;
       stepWorld(dt);
@@ -1678,8 +1678,39 @@ export async function bootHajimiBrawl(ui) {
     strikeNearestTree: (who) => commandTreeRaid(who === 'B' ? fighterB : fighterA),
     toggleAutoSpar: () => {
       autoSpar = !autoSpar;
-      ui.syncAutoBtn(autoSpar);
+      ui.syncAutoBtn?.(autoSpar);
       return autoSpar;
+    },
+    cycleBrawlSpeed: () => {
+      brawlSpeed = brawlSpeed < 1.2 ? 1.45 : 1.0;
+      hudDirty = true;
+      return brawlSpeed;
+    },
+    toggleAutoOrbit: () => {
+      autoOrbit = !autoOrbit;
+      return autoOrbit;
+    },
+    triggerClashHype: () => {
+      // Keep 100% autonomous AI active while sparking an instant high-intensity clash / parry showdown!
+      autoSpar = true;
+      const dx = fighterB.x - fighterA.x;
+      const dz = fighterB.z - fighterA.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d > 1.55) {
+        fighterA.vx += (dx / d) * 3.6;
+        fighterA.vz += (dz / d) * 3.6;
+        fighterB.vx -= (dx / d) * 3.6;
+        fighterB.vz -= (dz / d) * 3.6;
+      }
+      const hasBladeA = Boolean(fighterA.currentOutfit?.weapon && fighterA.currentOutfit.weapon !== 'none');
+      const hasBladeB = Boolean(fighterB.currentOutfit?.weapon && fighterB.currentOutfit.weapon !== 'none');
+      performMove(fighterA, hasBladeA ? 'sword' : 'super');
+      if (Math.random() < 0.5) {
+        triggerGuard(fighterB, 0.62);
+      } else {
+        performMove(fighterB, hasBladeB ? 'sword' : 'tornado');
+      }
+      ui.onMoveBanner('🔥 赛博斗蛐蛐催战！双方进入白热化对拼与自动弹反！');
     },
     toggleSound: () => {
       const muted = sfx.toggleMute();
@@ -1711,6 +1742,6 @@ export async function bootHajimiBrawl(ui) {
   };
 
   window.__HAJIMI_BRAWL__ = api;
-  ui.setStatus('Ready');
+  pushHudUpdate();
   return api;
 }

@@ -160,14 +160,15 @@
       }
       .fighter-card {
         min-width: 0;
-        background: rgba(15, 23, 42, 0.82);
-        backdrop-filter: blur(12px);
+        background: rgba(15, 23, 42, 0.86);
+        backdrop-filter: blur(10px);
         border: 1px solid rgba(255, 255, 255, 0.15);
         border-radius: 14px;
         padding: 9px 13px;
         display: flex;
         flex-direction: column;
         gap: 5px;
+        contain: layout paint;
       }
       .fighter-header {
         display: flex;
@@ -222,8 +223,8 @@
         color: #94a3b8;
       }
       .center-badge {
-        background: rgba(15, 23, 42, 0.86);
-        backdrop-filter: blur(12px);
+        background: rgba(15, 23, 42, 0.88);
+        backdrop-filter: blur(10px);
         border: 1px solid rgba(163, 230, 53, 0.42);
         border-radius: 14px;
         padding: 8px 15px;
@@ -231,6 +232,7 @@
         display: flex;
         flex-direction: column;
         gap: 3px;
+        contain: layout paint;
       }
       .center-title {
         font-size: 13.5px;
@@ -420,7 +422,15 @@
         .center-sub {
           font-size: 10.5px;
         }
+        .fighter-card,
+        .center-badge,
+        .action-banner,
+        .bottom-dock {
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
         .fighter-card {
+          background: rgba(15, 23, 42, 0.92);
           padding: 7px 9px;
           border-radius: 11px;
           gap: 4px;
@@ -574,26 +584,24 @@
     <div class="bottom-dock">
       <div class="mobile-tab-strip">
         <div class="tab-group">
-          <button class="tab-btn is-active" id="tab-combat" type="button">⚔️ 招式 &amp; 踢树</button>
-          <button class="tab-btn" id="tab-wardrobe" type="button">👕 换装生成</button>
+          <button class="tab-btn is-active" id="tab-combat" type="button">🦗 赛博斗蛐蛐</button>
+          <button class="tab-btn" id="tab-wardrobe" type="button">👕 织布换装</button>
         </div>
         <div style="display: flex; gap: 5px; align-items: center">
           <button class="mobile-auto-btn" id="btn-sfx-mobile" type="button">🔊</button>
-          <button class="btn-accent mobile-auto-btn" id="btn-auto-mobile" type="button">🤖 自动: 开</button>
+          <button class="btn-accent mobile-auto-btn" id="btn-tempo-mobile" type="button">⚡ 全自动 1.0x</button>
         </div>
       </div>
 
       <div class="dock-panels">
         <div class="panel" id="panel-combat">
-          <span class="panel-label">格斗与踢树</span>
+          <span class="panel-label">全自动斗蛐蛐</span>
           <button class="desktop-only-auto" id="btn-sfx" type="button">🔊 音效: 开</button>
-          <button class="btn-accent desktop-only-auto" id="btn-auto" type="button">🤖 自动对打: 开</button>
-          <button id="btn-guard" type="button">🛡️ 格挡</button>
-          <button id="btn-punch" type="button">👊 连拳</button>
-          <button id="btn-kick" type="button">🦵 回旋踢</button>
-          <button id="btn-tornado" type="button">🌪️ 旋风腿</button>
-          <button id="btn-super" type="button">⚡ 必杀技</button>
-          <button class="btn-tree" id="btn-tree" type="button">🌲 踢树!</button>
+          <button class="btn-accent desktop-only-auto" id="btn-tempo" type="button">🦗 全自动对决 · 1.0x</button>
+          <button id="btn-hype" type="button">🔥 催战开大</button>
+          <button class="btn-wardrobe" id="btn-gen-both" type="button">🎲 双人随机换装</button>
+          <button id="btn-cam-orbit" type="button">🎥 自动环绕: 关</button>
+          <button class="btn-tree" id="btn-tree" type="button">🌲 助兴踢树!</button>
         </div>
 
         <div class="panel is-mobile-hidden" id="panel-wardrobe">
@@ -627,8 +635,9 @@
       const outfitBEl = document.getElementById('outfit-b');
       const comboAEl = document.getElementById('combo-a');
       const comboBEl = document.getElementById('combo-b');
-      const autoBtn = document.getElementById('btn-auto');
-      const autoMobileBtn = document.getElementById('btn-auto-mobile');
+      const tempoBtn = document.getElementById('btn-tempo');
+      const tempoMobileBtn = document.getElementById('btn-tempo-mobile');
+      const orbitBtn = document.getElementById('btn-cam-orbit');
       const sfxBtn = document.getElementById('btn-sfx');
       const sfxMobileBtn = document.getElementById('btn-sfx-mobile');
       const popupLayer = document.getElementById('popup-layer');
@@ -636,6 +645,13 @@
       const cardB = document.getElementById('card-b');
       let lastHpA = 100;
       let lastHpB = 100;
+      let prevTextA = '';
+      let prevTextB = '';
+      let prevOutfitA = '';
+      let prevOutfitB = '';
+      let prevKoA = '';
+      let prevKoB = '';
+      let prevStats = '';
 
       const tabCombat = document.getElementById('tab-combat');
       const tabWardrobe = document.getElementById('tab-wardrobe');
@@ -661,6 +677,7 @@
       const ui = {
         canvas: document.getElementById('arena-canvas'),
         setStatus(msg) {
+          prevStats = '';
           statsEl.textContent = msg;
         },
         onLoadProgress({ percent, loadedMB, totalMB, stage }) {
@@ -690,15 +707,15 @@
         onMoveBanner(text) {
           bannerEl.textContent = text;
         },
-        syncAutoBtn(on) {
-          autoBtn.textContent = on ? '🤖 自动对打: 开' : '🎮 手动操控 (WASD+JKL)';
-          autoMobileBtn.textContent = on ? '🤖 自动: 开' : '🎮 手动';
-        },
+        syncAutoBtn() {},
         syncSoundBtn(on) {
           sfxBtn.textContent = on ? '🔊 音效: 开' : '🔇 音效: 关';
           sfxMobileBtn.textContent = on ? '🔊' : '🔇';
         },
         spawnHitPopup({ x, y, text, kind }) {
+          while (popupLayer.children.length >= 2) {
+            popupLayer.firstElementChild.remove();
+          }
           const el = document.createElement('div');
           el.className = `hit-popup${kind === 'crit' ? ' is-crit' : kind === 'tree' ? ' is-tree' : ''}`;
           el.textContent = text;
@@ -707,58 +724,73 @@
           el.style.left = `${cx}px`;
           el.style.top = `${cy}px`;
           popupLayer.appendChild(el);
-          setTimeout(() => el.remove(), 700);
+          setTimeout(() => el.remove(), 650);
         },
         updateHud({ fighterA, fighterB, treeHitsTotal, koCountA, koCountB, backend, fps }) {
-          if (fighterA.hp < lastHpA) {
-            cardA.classList.add('is-hit');
-            setTimeout(() => cardA.classList.remove('is-hit'), 160);
+          if (fighterA.hp !== lastHpA) {
+            if (fighterA.hp < lastHpA) {
+              cardA.classList.add('is-hit');
+              setTimeout(() => cardA.classList.remove('is-hit'), 160);
+            }
+            lastHpA = fighterA.hp;
+            hpAEl.style.width = `${fighterA.hp}%`;
           }
-          if (fighterB.hp < lastHpB) {
-            cardB.classList.add('is-hit');
-            setTimeout(() => cardB.classList.remove('is-hit'), 160);
+          if (fighterB.hp !== lastHpB) {
+            if (fighterB.hp < lastHpB) {
+              cardB.classList.add('is-hit');
+              setTimeout(() => cardB.classList.remove('is-hit'), 160);
+            }
+            lastHpB = fighterB.hp;
+            hpBEl.style.width = `${fighterB.hp}%`;
           }
-          lastHpA = fighterA.hp;
-          lastHpB = fighterB.hp;
-          hpAEl.style.width = `${fighterA.hp}%`;
-          hpBEl.style.width = `${fighterB.hp}%`;
-          hpTextAEl.textContent = `HP ${fighterA.hp} · 架势 ${Math.round(fighterA.guardStamina)}%${fighterA.combo > 1 ? ` · ${fighterA.combo}连` : ''}`;
-          hpTextBEl.textContent = `HP ${fighterB.hp} · 架势 ${Math.round(fighterB.guardStamina)}%${fighterB.combo > 1 ? ` · ${fighterB.combo}连` : ''}`;
-          outfitAEl.textContent = fighterA.currentOutfit.label;
-          outfitBEl.textContent = fighterB.currentOutfit.label;
-          comboAEl.textContent = `KO ${koCountA}`;
-          comboBEl.textContent = `KO ${koCountB}`;
+          const tA = `HP ${fighterA.hp} · 架势 ${Math.round(fighterA.guardStamina / 5) * 5}%${fighterA.combo > 1 ? ` · ${fighterA.combo}连` : ''}`;
+          const tB = `HP ${fighterB.hp} · 架势 ${Math.round(fighterB.guardStamina / 5) * 5}%${fighterB.combo > 1 ? ` · ${fighterB.combo}连` : ''}`;
+          if (tA !== prevTextA) { prevTextA = tA; hpTextAEl.textContent = tA; }
+          if (tB !== prevTextB) { prevTextB = tB; hpTextBEl.textContent = tB; }
+          if (fighterA.currentOutfit.label !== prevOutfitA) { prevOutfitA = fighterA.currentOutfit.label; outfitAEl.textContent = prevOutfitA; }
+          if (fighterB.currentOutfit.label !== prevOutfitB) { prevOutfitB = fighterB.currentOutfit.label; outfitBEl.textContent = prevOutfitB; }
+          const kA = `KO ${koCountA}`;
+          const kB = `KO ${koCountB}`;
+          if (kA !== prevKoA) { prevKoA = kA; comboAEl.textContent = kA; }
+          if (kB !== prevKoB) { prevKoB = kB; comboBEl.textContent = kB; }
           const isNarrow = window.innerWidth < 768;
-          statsEl.textContent = isNarrow
+          const st = isNarrow
             ? `${backend} · ${fps || 60} FPS · 🌲 ${treeHitsTotal}`
-            : `${backend} · ${fps || 60} FPS · 踢树 ${treeHitsTotal} 次 · 拖拽旋转 / 滚轮双指缩放`;
+            : `${backend} · ${fps || 60} FPS · 全自动赛博斗蛐蛐 · 踢树 ${treeHitsTotal} 次`;
+          if (st !== prevStats) { prevStats = st; statsEl.textContent = st; }
         },
       };
 
       bootHajimiBrawl(ui)
         .then((game) => {
-          autoBtn.onclick = () => game.toggleAutoSpar();
-          autoMobileBtn.onclick = () => game.toggleAutoSpar();
+          const onToggleTempo = () => {
+            const spd = game.cycleBrawlSpeed();
+            const label = spd > 1.1 ? '1.5x 狂暴' : '1.0x';
+            tempoBtn.textContent = `🦗 全自动对决 · ${label}`;
+            tempoMobileBtn.textContent = `⚡ 全自动 ${label}`;
+          };
+          tempoBtn.onclick = onToggleTempo;
+          tempoMobileBtn.onclick = onToggleTempo;
           sfxBtn.onclick = () => game.toggleSound();
           sfxMobileBtn.onclick = () => game.toggleSound();
-          document.getElementById('btn-guard').onclick = () => {
-            if (game.fighterA) {
-              autoBtn.textContent = '🎮 手动操控 (WASD+JKL+Space)';
-              autoMobileBtn.textContent = '🎮 手动';
-            }
-            game.triggerGuard('A', 0.75);
+          document.getElementById('btn-hype').onclick = () => game.triggerClashHype();
+          document.getElementById('btn-gen-both').onclick = () => {
+            game.generateNewOutfit('A');
+            game.generateNewOutfit('B');
           };
-          document.getElementById('btn-punch').onclick = () => game.performMove('A', 'punch');
-          document.getElementById('btn-kick').onclick = () => game.performMove('A', 'kick');
-          document.getElementById('btn-tornado').onclick = () => game.performMove('A', 'tornado');
-          document.getElementById('btn-super').onclick = () => game.performMove('A', 'super');
-          document.getElementById('btn-tree').onclick = () => game.strikeNearestTree('A');
+          orbitBtn.onclick = () => {
+            const on = game.toggleAutoOrbit();
+            orbitBtn.textContent = on ? '🎥 自动环绕: 开' : '🎥 自动环绕: 关';
+          };
+          document.getElementById('btn-tree').onclick = () => {
+            game.strikeNearestTree(Math.random() < 0.5 ? 'A' : 'B');
+          };
 
           document.getElementById('btn-gen-a').onclick = () => game.generateNewOutfit('A');
           document.getElementById('btn-gen-b').onclick = () => game.generateNewOutfit('B');
           document.getElementById('btn-preset-gi').onclick = () => game.setPresetOutfit('A', 0);
-          document.getElementById('btn-preset-chore').onclick = () => game.setPresetOutfit('A', 1);
-          document.getElementById('btn-preset-sakura').onclick = () => game.setPresetOutfit('A', 3);
+          document.getElementById('btn-preset-chore').onclick = () => game.setPresetOutfit('B', 1);
+          document.getElementById('btn-preset-sakura').onclick = () => game.setPresetOutfit('B', 3);
           document.getElementById('btn-preset-cyber').onclick = () => game.setPresetOutfit('A', 4);
         })
         .catch((err) => {

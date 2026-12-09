@@ -149,6 +149,7 @@ export function createDojoSfx() {
     return { lightHits, heavyHits, bladeHits, whooshes, steps, treeHit, koGong, guardBlock, parryBell };
   }
 
+  let bankBuilding = false;
   function ensureContext() {
     if (muted) return null;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -163,8 +164,16 @@ export function createDojoSfx() {
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
-    if (ctx && !bank) {
-      bank = buildFoleyBank(ctx);
+    if (ctx && !bank && !bankBuilding) {
+      bankBuilding = true;
+      // Synthesize Foley buffers off the immediate input event tick so pointerdown never drops a frame
+      setTimeout(() => {
+        try {
+          if (ctx && !bank) bank = buildFoleyBank(ctx);
+        } finally {
+          bankBuilding = false;
+        }
+      }, 0);
     }
     return ctx;
   }
