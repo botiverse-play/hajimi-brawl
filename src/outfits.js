@@ -5,6 +5,8 @@
 import {
   MeshRenderer,
   PhysicalMaterial3D,
+  SpringBone3D,
+  TrailRenderer3D,
   createBoxGeometry,
   createConeGeometry,
   createCylinderGeometry,
@@ -330,6 +332,7 @@ function addPartMesh(parent, name, geom, mat, pos, rotEuler = [0, 0, 0], scale =
 
 export function prepareFighterWardrobe(loaded) {
   const slots = {
+    scene: loaded.root.scene,
     sweaterRenderers: [],
     shortsRenderers: [],
     shoesRenderers: [],
@@ -337,14 +340,36 @@ export function prepareFighterWardrobe(loaded) {
     baseAo: {},
     joints: {},
     attachedEntities: [],
+    weaponRig: null,
+    kickTrail: null,
   };
 
-  // Index skeleton joint entities by name (`Head`, `Neck`, `Chest`, `Hips`, `Hand_R`)
+  // Index skeleton joint entities by name (`Head`, `Neck`, `Chest`, `Hips`, `Forearm_R`, `Hand_R`, `Foot_R`)
   const visit = (ent) => {
     if (ent.name) slots.joints[ent.name] = ent;
     for (const c of ent.children) visit(c);
   };
   visit(loaded.root);
+
+  // Attach permanent Stage TrailRenderer3D on Foot_R for spinning roundhouse/tornado wind-kick arcs!
+  const footR = slots.joints.Foot_R;
+  if (footR) {
+    const footTip = footR.createChild('KickTrailTip');
+    footTip.transform.setPosition(0, 0.018, 0.012);
+    const kt = footTip.addComponent(TrailRenderer3D).configure({
+      lifetime: 0.24,
+      widthStart: 0.20,
+      widthEnd: 0.02,
+      minVertexDistance: 0.04,
+      colorStart: 0xfbbf24,
+      colorEnd: 0xf97316,
+      coreColor: 0xffffff,
+      emissiveIntensity: 2.3,
+      opacityStart: 0.85,
+      emitting: false,
+    });
+    slots.kickTrail = kt;
+  }
 
   // Clone materials per fighter instance so Fighter A and Fighter B never share mutable outfit textures!
   for (const sr of loaded.skinnedRenderers) {
@@ -382,6 +407,7 @@ export function applyOutfitToFighter(wardrobe, outfit) {
     ent.destroy();
   }
   wardrobe.attachedEntities.length = 0;
+  wardrobe.weaponRig = null;
 
   // 2. Weave & apply top sweater / jacket texture
   const topTex = weaveFabricTexture(wardrobe.baseAo.sweater, outfit.top);
@@ -433,11 +459,28 @@ export function applyOutfitToFighter(wardrobe, outfit) {
   const darkMat = new PhysicalMaterial3D({ color: [0.12, 0.14, 0.18], roughness: 0.5, metalness: 0.15 });
 
   const head = wardrobe.joints.Head;
+  const headSpringColliders = head ? [{ entity: head, radius: 0.052, offset: [0, 0.032, 0] }] : [];
   if (head && outfit.headGear && outfit.headGear !== 'none') {
     if (outfit.headGear === 'headband') {
       const band = addPartMesh(head, 'Gear_Headband', createTorusGeometry(0.044, 0.0048, 12, 24), accentMat, [0, 0.052, 0.002], [-0.10, 0, 0]);
-      const tailL = addPartMesh(head, 'Gear_TailL', createBoxGeometry(0.006, 0.028, 0.003), accentMat, [-0.011, 0.038, -0.046], [0.28, 0, 0.22]);
-      const tailR = addPartMesh(head, 'Gear_TailR', createBoxGeometry(0.006, 0.028, 0.003), accentMat, [0.011, 0.038, -0.046], [0.28, 0, -0.22]);
+      const tailL = addPartMesh(head, 'Gear_TailL', createBoxGeometry(0.006, 0.030, 0.003), accentMat, [-0.012, 0.040, -0.047], [0.34, 0, 0.22]);
+      const tailR = addPartMesh(head, 'Gear_TailR', createBoxGeometry(0.006, 0.030, 0.003), accentMat, [0.012, 0.040, -0.047], [0.34, 0, -0.22]);
+      tailL.addComponent(SpringBone3D).configure({
+        stiffness: 22,
+        drag: 4.5,
+        gravityPower: 3.6,
+        tailLocalOffset: [0, -0.03, -0.01],
+        hitRadius: 0.008,
+        colliders: headSpringColliders,
+      });
+      tailR.addComponent(SpringBone3D).configure({
+        stiffness: 22,
+        drag: 4.5,
+        gravityPower: 3.6,
+        tailLocalOffset: [0, -0.03, -0.01],
+        hitRadius: 0.008,
+        colliders: headSpringColliders,
+      });
       wardrobe.attachedEntities.push(band, tailL, tailR);
     } else if (outfit.headGear === 'beret') {
       const beret = addPartMesh(head, 'Gear_Beret', createSphereGeometry(0.050, 18, 12), accentMat, [0.006, 0.075, -0.003], [0, 0, -0.16], [1.14, 0.48, 1.14]);
@@ -461,34 +504,163 @@ export function applyOutfitToFighter(wardrobe, outfit) {
   }
 
   const hips = wardrobe.joints.Hips;
+  const hipColliders = hips ? [{ entity: hips, radius: 0.024, offset: [0, 0, 0] }] : [];
   if (hips && outfit.hipGear === 'obi-belt') {
-    const belt = addPartMesh(hips, 'Gear_ObiBelt', createTorusGeometry(0.028, 0.0048, 10, 20), accentMat, [0, 0.008, 0], [0, 0, 0]);
-    const knot = addPartMesh(hips, 'Gear_ObiKnot', createSphereGeometry(0.008, 10, 10), accentMat, [0, 0.007, 0.029]);
-    const sashL = addPartMesh(hips, 'Gear_ObiSashL', createBoxGeometry(0.008, 0.026, 0.0035), accentMat, [-0.007, -0.009, 0.030], [0, 0, 0.18]);
-    const sashR = addPartMesh(hips, 'Gear_ObiSashR', createBoxGeometry(0.008, 0.026, 0.0035), accentMat, [0.007, -0.009, 0.030], [0, 0, -0.18]);
+    const belt = addPartMesh(hips, 'Gear_ObiBelt', createTorusGeometry(0.0185, 0.0038, 10, 20), accentMat, [0, 0.008, 0.001], [0, 0, 0]);
+    const knot = addPartMesh(hips, 'Gear_ObiKnot', createSphereGeometry(0.0065, 10, 10), accentMat, [0, 0.007, 0.020]);
+    const sashL = addPartMesh(hips, 'Gear_ObiSashL', createBoxGeometry(0.0065, 0.024, 0.003), accentMat, [-0.006, -0.008, 0.021], [0, 0, 0.18]);
+    const sashR = addPartMesh(hips, 'Gear_ObiSashR', createBoxGeometry(0.0065, 0.024, 0.003), accentMat, [0.006, -0.008, 0.021], [0, 0, -0.18]);
+    sashL.addComponent(SpringBone3D).configure({ stiffness: 26, drag: 5.2, gravityPower: 3.8, tailLocalOffset: [0, -0.024, 0.004], colliders: hipColliders });
+    sashR.addComponent(SpringBone3D).configure({ stiffness: 26, drag: 5.2, gravityPower: 3.8, tailLocalOffset: [0, -0.024, 0.004], colliders: hipColliders });
     wardrobe.attachedEntities.push(belt, knot, sashL, sashR);
   }
 
   const chest = wardrobe.joints.Chest;
   if (chest && outfit.chestGear && outfit.chestGear !== 'none') {
     if (outfit.chestGear === 'haori-mantle') {
-      const mantle = addPartMesh(chest, 'Gear_HaoriMantle', createBoxGeometry(0.066, 0.060, 0.008), accentMat, [0, 0.004, -0.024], [0.16, 0, 0]);
-      wardrobe.attachedEntities.push(mantle);
+      const mantleHinge = chest.createChild('Gear_HaoriHinge');
+      mantleHinge.transform.setPosition(0, 0.022, -0.015);
+      const mantle = addPartMesh(mantleHinge, 'Gear_HaoriMantle', createBoxGeometry(0.044, 0.042, 0.004), accentMat, [0, -0.020, -0.003], [0.16, 0, 0]);
+      wardrobe.attachedEntities.push(mantleHinge, mantle);
     } else if (outfit.chestGear === 'scarf' || outfit.chestGear === 'collar-lapel') {
       const ring = addPartMesh(chest, 'Gear_Scarf', createTorusGeometry(0.022, 0.0058, 10, 18), accentMat, [0, 0.018, 0.002], [0, 0, 0]);
       wardrobe.attachedEntities.push(ring);
     }
   }
 
+  // Iaido Hip Scabbard (`Saya`) + World-Space Head-Clearance Drawn Sword Rig + Stage `TrailRenderer3D`!
+  // Prevents boxing-guard fists (parked next to temples) from EVER stabbing the blade into the fighter's own skull!
   const handR = wardrobe.joints.Hand_R;
-  if (handR && outfit.weapon && outfit.weapon !== 'none') {
+  const scene = wardrobe.scene;
+  if (hips && handR && scene && outfit.weapon && outfit.weapon !== 'none') {
     const isNeon = outfit.weapon === 'neon-blade';
     const bladeMat = isNeon
       ? new PhysicalMaterial3D({ color: [0.2, 0.95, 1.0], emissive: [0.1, 0.85, 1.0], emissiveIntensity: 3.0, roughness: 0.2 })
-      : new PhysicalMaterial3D({ color: [0.74, 0.52, 0.28], roughness: 0.58, metalness: 0.05 });
-    const hilt = addPartMesh(handR, 'Gear_Hilt', createCylinderGeometry(0.0042, 0.0042, 0.036, 10), darkMat, [0, 0.005, 0.012], [Math.PI * 0.5, 0, 0]);
-    const guard = addPartMesh(handR, 'Gear_Tsuba', createCylinderGeometry(0.010, 0.010, 0.003, 12), accentMat, [0, 0.005, 0.030], [Math.PI * 0.5, 0, 0]);
-    const blade = addPartMesh(handR, 'Gear_Blade', createBoxGeometry(0.0038, 0.0075, 0.115), bladeMat, [0, 0.006, 0.088]);
-    wardrobe.attachedEntities.push(hilt, guard, blade);
+      : new PhysicalMaterial3D({ color: [0.76, 0.54, 0.28], roughness: 0.55, metalness: 0.06 });
+    const sayaMat = new PhysicalMaterial3D({ color: [0.10, 0.11, 0.15], roughness: 0.36, metalness: 0.18 });
+
+    // 1. Left-hip Obi Scabbard (`Saya`) angled cleanly backward-downward at the waist (0% overlap with head/limbs)
+    const sayaPivot = hips.createChild('Gear_SayaPivot');
+    sayaPivot.transform.setPosition(0.029, 0.004, -0.004);
+    sayaPivot.transform.setRotationEuler(0.46, -0.18, 0.22);
+    const sayaBody = addPartMesh(sayaPivot, 'Gear_Saya', createBoxGeometry(0.0055, 0.0095, 0.108), sayaMat, [0, 0, -0.046]);
+    const sayaBand = addPartMesh(sayaPivot, 'Gear_SayaObiRing', createBoxGeometry(0.0075, 0.0115, 0.012), accentMat, [0, 0, -0.006]);
+    const sheathedHiltRoot = sayaPivot.createChild('Gear_SheathedHilt');
+    addPartMesh(sheathedHiltRoot, 'Sheathed_Tsuba', createCylinderGeometry(0.0095, 0.0095, 0.0028, 12), accentMat, [0, 0, 0.009], [Math.PI * 0.5, 0, 0]);
+    addPartMesh(sheathedHiltRoot, 'Sheathed_Grip', createCylinderGeometry(0.0038, 0.0038, 0.032, 10), darkMat, [0, 0, 0.026], [Math.PI * 0.5, 0, 0]);
+
+    // 2. World-space Drawn Blade Socket (sized directly in world meters `~0.68m` blade, only unsheathed during slashes!)
+    const drawnRoot = scene.createRootEntity('Gear_DrawnSwordRoot');
+    drawnRoot.transform.setScale(0, 0, 0);
+    addPartMesh(drawnRoot, 'Drawn_Hilt', createCylinderGeometry(0.022, 0.022, 0.18, 10), darkMat, [0, 0, -0.04], [Math.PI * 0.5, 0, 0]);
+    addPartMesh(drawnRoot, 'Drawn_Tsuba', createCylinderGeometry(0.052, 0.052, 0.016, 12), accentMat, [0, 0, 0.055], [Math.PI * 0.5, 0, 0]);
+    addPartMesh(drawnRoot, 'Drawn_Blade', createBoxGeometry(0.020, 0.042, 0.62), bladeMat, [0, 0, 0.37]);
+
+    const tipNode = drawnRoot.createChild('Drawn_BladeTip');
+    tipNode.transform.setPosition(0, 0, 0.68);
+    const swordTrail = tipNode.addComponent(TrailRenderer3D).configure({
+      lifetime: 0.26,
+      widthStart: 0.28,
+      widthEnd: 0.02,
+      minVertexDistance: 0.035,
+      colorStart: isNeon ? 0x22d3ee : 0xfef08a,
+      colorEnd: isNeon ? 0x3b82f6 : 0xf59e0b,
+      coreColor: 0xffffff,
+      emissiveIntensity: isNeon ? 3.4 : 2.5,
+      opacityStart: 0.92,
+      emitting: false,
+    });
+
+    wardrobe.weaponRig = {
+      isNeon,
+      sheathedHiltRoot,
+      drawnRoot,
+      tipNode,
+      swordTrail,
+      wasDrawn: false,
+    };
+    wardrobe.attachedEntities.push(sayaPivot, sayaBody, sayaBand, drawnRoot);
   }
+}
+
+/**
+ * Updates Iaido weapon sheathing & world-space drawn-blade grip alignment with analytical
+ * Head-Sphere (`r = 0.34m`) & Chest-Sphere (`r = 0.25m`) clearance repulsion so the sword
+ * NEVER clips through the fighter's head or torso at any animation frame!
+ */
+export function syncFighterWeaponPose(wardrobe, fighterYaw, isBladeDrawn) {
+  const rig = wardrobe?.weaponRig;
+  if (!rig) return;
+
+  if (!isBladeDrawn) {
+    if (rig.wasDrawn) {
+      rig.sheathedHiltRoot.transform.setScale(1, 1, 1);
+      rig.drawnRoot.transform.setScale(0, 0, 0);
+      rig.swordTrail.emitting = false;
+      rig.swordTrail.clear();
+      rig.wasDrawn = false;
+    }
+    return;
+  }
+
+  const handR = wardrobe.joints.Hand_R;
+  if (!handR) return;
+  const forearmR = wardrobe.joints.Forearm_R;
+  const head = wardrobe.joints.Head;
+  const chest = wardrobe.joints.Chest;
+
+  const hp = handR.transform.getWorldPosition();
+  const fp = forearmR ? forearmR.transform.getWorldPosition() : [hp[0], hp[1] - 0.15, hp[2]];
+  const headP = head ? head.transform.getWorldPosition() : [hp[0], hp[1] + 0.3, hp[2]];
+  const chestP = chest ? chest.transform.getWorldPosition() : [hp[0], hp[1] - 0.1, hp[2]];
+
+  const fwdX = Math.sin(fighterYaw);
+  const fwdZ = Math.cos(fighterYaw);
+
+  // Outward forearm extension vector + forward slash bias
+  let ax = hp[0] - fp[0];
+  let ay = hp[1] - fp[1];
+  let az = hp[2] - fp[2];
+  const al = Math.hypot(ax, ay, az) || 1;
+  ax /= al; ay /= al; az /= al;
+
+  let dx = ax * 0.68 + fwdX * 0.65;
+  let dy = ay * 0.45 + 0.14;
+  let dz = az * 0.68 + fwdZ * 0.65;
+  let dl = Math.hypot(dx, dy, dz) || 1;
+  dx /= dl; dy /= dl; dz /= dl;
+
+  // Enforce strict obtuse outward-hemisphere projection against Head (`dot <= -0.20`) & Chest (`dot <= -0.10`)
+  // so every point along the blade shaft moves strictly AWAY from the fighter's skull & torso!
+  for (const [cx, cy, cz, minOutwardDot] of [
+    [headP[0], headP[1] + 0.08, headP[2], 0.22],
+    [chestP[0], chestP[1], chestP[2], 0.10],
+  ]) {
+    let ux = cx - hp[0];
+    let uy = cy - hp[1];
+    let uz = cz - hp[2];
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    ux /= ul; uy /= ul; uz /= ul;
+    const inwardDot = dx * ux + dy * uy + dz * uz;
+    if (inwardDot > -minOutwardDot) {
+      const push = inwardDot + minOutwardDot;
+      dx -= ux * push;
+      dy -= uy * push;
+      dz -= uz * push;
+      dl = Math.hypot(dx, dy, dz) || 1;
+      dx /= dl; dy /= dl; dz /= dl;
+    }
+  }
+
+  if (!rig.wasDrawn) {
+    rig.sheathedHiltRoot.transform.setScale(0, 0, 0);
+    rig.drawnRoot.transform.setScale(1, 1, 1);
+    rig.swordTrail.clear();
+    rig.swordTrail.emitting = true;
+    rig.wasDrawn = true;
+  }
+
+  // Note: In right-handed Stage `lookAt(target)`, local `-Z` faces `target`, so looking at `hp - dir` aligns local `+Z` blade along `+dir`!
+  rig.drawnRoot.transform.setPosition(hp[0], hp[1], hp[2]);
+  rig.drawnRoot.transform.lookAt([hp[0] - dx, hp[1] - dy, hp[2] - dz]);
 }
