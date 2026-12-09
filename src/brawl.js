@@ -5,6 +5,7 @@ import {
   Camera,
   DirectLight,
   HitReaction3D,
+  LookAtIk3D,
   MeshRenderer,
   OrbitControls3D,
   ParticleSystem3D,
@@ -18,28 +19,31 @@ import {
   createTorusGeometry,
 } from '@holtjs/stage/entity';
 import { loadGltfIntoScene, normalizeCharacterEntity3D } from '@holtjs/stage/gltf';
+import { arcSweepTouches } from '@holtjs/stage/hit';
+import { PhysicsWorld3D } from '@holtjs/stage/physics3d';
 import {
   OUTFIT_PRESETS,
   applyOutfitToFighter,
   generateRandomOutfitSpec,
   prepareFighterWardrobe,
+  syncFighterWeaponPose,
 } from './outfits.js';
 import { createWebGl2SceneRenderer } from './webgl2-renderer.js';
 import { createDojoSfx } from './sfx.js';
 
-const GLB_FALLBACK_BYTES = 9_676_604;
+const GLB_FALLBACK_BYTES = 1_717_376;
 
 const MOVES = {
-  punch: { clip: 'KOF_08_JabCrossCombo', label: '直摆组合拳', dmg: 14, hits: [0.20, 0.56], hitDmgs: [6, 8], duration: 1.50, knock: 2.2, limb: 'hand' },
-  hook: { clip: 'KOF_09_HeavyHookKO', label: '重勾拳 KO', dmg: 18, hits: [0.28], hitDmgs: [18], duration: 1.60, knock: 3.6, limb: 'hand', heavy: true },
-  kick: { clip: 'KOF_06_KarateRoundhouse', label: '空手道回旋踢', dmg: 15, hits: [0.26], hitDmgs: [15], duration: 1.45, knock: 3.1, limb: 'foot', heavy: true },
-  sideKick: { clip: 'KOF_07_KarateSideKick', label: '侧踹重击', dmg: 14, hits: [0.25], hitDmgs: [14], duration: 1.40, knock: 2.9, limb: 'foot' },
-  highKick: { clip: 'KOF_10_FightingHighKick', label: '高位劈腿', dmg: 16, hits: [0.28], hitDmgs: [16], duration: 1.45, knock: 3.0, limb: 'foot', heavy: true },
-  tornado: { clip: 'KOF_01_WushuTornado360', label: '360° 旋风腿', dmg: 20, hits: [0.25, 0.72], hitDmgs: [8, 12], duration: 1.70, knock: 3.5, limb: 'foot', heavy: true },
-  whirlwind: { clip: 'KOF_04_Whirlwind720Spin', label: '720° 疾风连旋', dmg: 23, hits: [0.22, 0.62, 1.04], hitDmgs: [7, 7, 9], duration: 1.80, knock: 3.8, limb: 'foot', heavy: true },
-  sword: { clip: 'KOF_11_SwordSlashFlurry', label: '木刀疾风连斩', dmg: 21, hits: [0.20, 0.55, 0.94], hitDmgs: [6, 6, 9], duration: 1.75, knock: 3.2, limb: 'hand', isBlade: true, heavy: true },
-  super: { clip: 'KOF_00_SuperCombo_Reel', label: '五段必杀终结技!', dmg: 35, hits: [0.18, 0.50, 0.86, 1.24, 1.68], hitDmgs: [5, 5, 6, 6, 13], duration: 2.45, knock: 4.6, limb: 'both', heavy: true, isSuper: true },
-  roll: { clip: 'KOF_05_FlyingLeapRoll', label: '飞身翻滚突袭', dmg: 9, hits: [0.28], hitDmgs: [9], duration: 1.25, knock: 1.8, limb: 'foot' },
+  punch: { clip: 'KOF_08_JabCrossCombo', label: '直摆组合拳', dmg: 14, hits: [0.20, 0.56], hitDmgs: [6, 8], duration: 1.50, knock: 2.2, reach: 1.48, arcDeg: 110, limb: 'hand' },
+  hook: { clip: 'KOF_09_HeavyHookKO', label: '重勾拳 KO', dmg: 18, hits: [0.28], hitDmgs: [18], duration: 1.60, knock: 4.1, reach: 1.46, arcDeg: 120, limb: 'hand', heavy: true },
+  kick: { clip: 'KOF_06_KarateRoundhouse', label: '空手道回旋踢', dmg: 15, hits: [0.26], hitDmgs: [15], duration: 1.45, knock: 3.6, reach: 1.56, arcDeg: 150, limb: 'foot', heavy: true, isSpinKick: true },
+  sideKick: { clip: 'KOF_07_KarateSideKick', label: '侧踹重击', dmg: 14, hits: [0.25], hitDmgs: [14], duration: 1.40, knock: 3.4, reach: 1.54, arcDeg: 105, limb: 'foot' },
+  highKick: { clip: 'KOF_10_FightingHighKick', label: '高位劈腿', dmg: 16, hits: [0.28], hitDmgs: [16], duration: 1.45, knock: 3.5, reach: 1.54, arcDeg: 115, limb: 'foot', heavy: true, isSpinKick: true },
+  tornado: { clip: 'KOF_01_WushuTornado360', label: '360° 旋风腿', dmg: 20, hits: [0.25, 0.72], hitDmgs: [8, 12], duration: 1.70, knock: 4.0, reach: 1.64, arcDeg: 310, limb: 'foot', heavy: true, isSpinKick: true },
+  whirlwind: { clip: 'KOF_04_Whirlwind720Spin', label: '720° 疾风连旋', dmg: 23, hits: [0.22, 0.62, 1.04], hitDmgs: [7, 7, 9], duration: 1.80, knock: 4.3, reach: 1.66, arcDeg: 330, limb: 'foot', heavy: true, isSpinKick: true },
+  sword: { clip: 'KOF_11_SwordSlashFlurry', label: '居合拔刀连斩', dmg: 21, hits: [0.20, 0.55, 0.94], hitDmgs: [6, 6, 9], duration: 1.75, knock: 3.6, reach: 1.78, arcDeg: 220, limb: 'hand', isBlade: true, heavy: true },
+  super: { clip: 'KOF_00_SuperCombo_Reel', label: '五段必杀终结技!', dmg: 35, hits: [0.18, 0.50, 0.86, 1.24, 1.68], hitDmgs: [5, 5, 6, 6, 13], duration: 2.45, knock: 5.0, reach: 1.74, arcDeg: 300, limb: 'both', heavy: true, isSuper: true },
+  roll: { clip: 'KOF_05_FlyingLeapRoll', label: '飞身翻滚突袭', dmg: 9, hits: [0.28], hitDmgs: [9], duration: 1.25, knock: 1.8, reach: 1.45, arcDeg: 120, limb: 'foot' },
 };
 
 const AI_MOVE_KEYS = ['punch', 'kick', 'hook', 'tornado', 'sideKick', 'highKick', 'whirlwind', 'sword', 'super'];
@@ -143,7 +147,7 @@ export async function bootHajimiBrawl(ui) {
   ui.onLoadProgress?.({
     percent: 4,
     loadedMB: '0.0',
-    totalMB: '9.2',
+    totalMB: '1.8',
     stage: '正在初始化 3D 硬件渲染管线 (WebGPU / WebGL2)…',
   });
 
@@ -469,7 +473,16 @@ export async function bootHajimiBrawl(ui) {
     pl.range = 5.5;
   }
 
-  // Interactive Punchable / Kickable 3D Trees around the Dojo Perimeter
+  // Stage 3D Physics World: Arena Floor + Static Tree Trunk Colliders + Dynamic RigidBody3D Bouncing Dojo Apples!
+  const physicsWorld = new PhysicsWorld3D({ gravity: [0, -9.81, 0], substeps: 2, solverIterations: 6 });
+  physicsWorld.addCollider({
+    shape: { kind: 'box', halfExtents: [40, 0.5, 40] },
+    position: [0, -0.5, 0],
+    friction: 0.52,
+    restitution: 0.45,
+  });
+
+  // Interactive Wall-Splat / Kickable 3D Trees around the Dojo Perimeter
   const barkMat = new PhysicalMaterial3D({ color: [0.38, 0.26, 0.18], roughness: 0.88, metalness: 0.02 });
   const treeSpecs = [
     { name: '西侧樱花树', species: 'sakura', x: -3.25, z: 0.55, scale: 0.92, leafColor: [0.98, 0.65, 0.78] },
@@ -496,12 +509,19 @@ export async function bootHajimiBrawl(ui) {
         metalness: 0.02,
       }),
     });
+    const trunkCollider = physicsWorld.addCollider({
+      shape: { kind: 'capsule', radius: 0.34, halfHeight: 1.35 },
+      position: [ts.x, 1.35, ts.z],
+      restitution: 0.5,
+      friction: 0.4,
+    });
 
     return {
       ...ts,
       pivot,
       body,
       renderer: tr,
+      trunkCollider,
       tiltX: 0,
       tiltZ: 0,
       velX: 0,
@@ -618,34 +638,43 @@ export async function bootHajimiBrawl(ui) {
   function spawnTreeFruit(tx, tz) {
     if (droppedFruits.length >= 14) {
       const oldest = droppedFruits.shift();
+      physicsWorld.removeRigidBody(oldest.rb);
       oldest.ent.destroy();
     }
     const ent = scene.createRootEntity('DojoApple');
     const angle = Math.random() * Math.PI * 2;
-    const sx = tx + Math.cos(angle) * 0.45;
-    const sz = tz + Math.sin(angle) * 0.45;
+    const sx = tx + Math.cos(angle) * 0.48;
+    const sz = tz + Math.sin(angle) * 0.48;
     ent.transform.setPosition(sx, 2.05, sz);
     const mr = ent.addComponent(MeshRenderer);
     mr.geometry = fruitGeom;
     mr.material = fruitMat;
     mr.castShadows = true;
-    droppedFruits.push({
-      ent,
-      x: sx,
-      y: 2.05,
-      z: sz,
-      vx: Math.cos(angle) * (0.9 + Math.random() * 1.1),
-      vy: 1.2 + Math.random() * 1.2,
-      vz: Math.sin(angle) * (0.9 + Math.random() * 1.1),
-      age: 0,
+    const rb = physicsWorld.addRigidBody({
+      shape: { kind: 'sphere', radius: 0.11 },
+      mass: 0.35,
+      position: [sx, 2.05, sz],
+      velocity: [
+        Math.cos(angle) * (1.1 + Math.random() * 1.4),
+        1.4 + Math.random() * 1.2,
+        Math.sin(angle) * (1.1 + Math.random() * 1.4),
+      ],
+      restitution: 0.54,
+      friction: 0.36,
+      linearDamping: 0.18,
+      entity: ent,
     });
+    droppedFruits.push({ ent, rb, age: 0 });
   }
 
-  // Stream cozy28_combat_stage.glb with live MB/% progress bar!
-  ui.setStatus('正在下载 Q 版动捕模型 (9.2 MB)…');
+  // Stream quantized 1.6MB cozy28_combat_stage.glb with live MB/% progress bar!
+  ui.setStatus('正在下载 16-bit 量化 Q 版动捕模型 (1.6 MB)…');
   const glbBytes = await fetchGlbWithProgress('./assets/cozy28_combat_stage.glb', (prog) => {
     ui.onLoadProgress?.(prog);
   });
+
+  const shieldDiscGeom = createCylinderGeometry(0.42, 0.42, 0.025, 24);
+  const shieldRimGeom = createTorusGeometry(0.42, 0.024, 8, 28);
 
   async function spawnFighter(id, displayName, x, z, yaw, initialOutfit) {
     const anchor = scene.createRootEntity(`FighterAnchor_${id}`);
@@ -662,8 +691,51 @@ export async function bootHajimiBrawl(ui) {
     hitReaction.configure({ stiffness: 105, damping: 14, maxAngleRad: 0.55 });
     hitReaction.autoDiscoverBones();
 
+    const lookAtIk = loaded.root.addComponent(LookAtIk3D);
+    lookAtIk.autoDiscoverHumanoidChain();
+    lookAtIk.configure({
+      weight: 0.48,
+      trackSpeed: 10,
+      targetOffsetWorld: [0, 0.95, 0],
+    });
+
     const wardrobe = prepareFighterWardrobe(loaded);
     applyOutfitToFighter(wardrobe, initialOutfit);
+
+    // 3D Energy Guard / Parry Shield attached in front of forearms!
+    const shieldRoot = anchor.createChild(`GuardShield_${id}`);
+    shieldRoot.transform.setPosition(0, 0.86, 0.44);
+    shieldRoot.transform.setScale(0, 0, 0);
+    const shieldDiscMat = new PhysicalMaterial3D({
+      color: [0.22, 0.78, 1.0],
+      emissive: [0.16, 0.68, 1.0],
+      emissiveIntensity: 1.9,
+      opacity: 0.40,
+      alphaMode: 'BLEND',
+      unlit: true,
+      cullMode: 'none',
+    });
+    const shieldRimMat = new PhysicalMaterial3D({
+      color: [0.55, 0.92, 1.0],
+      emissive: [0.35, 0.88, 1.0],
+      emissiveIntensity: 2.8,
+      opacity: 0.90,
+      alphaMode: 'BLEND',
+      unlit: true,
+      cullMode: 'none',
+    });
+    const sDisc = shieldRoot.createChild('ShieldDisc');
+    sDisc.transform.setRotationEuler(Math.PI * 0.5, 0, 0);
+    const sDiscMr = sDisc.addComponent(MeshRenderer);
+    sDiscMr.geometry = shieldDiscGeom;
+    sDiscMr.material = shieldDiscMat;
+    sDiscMr.castShadows = false;
+    const sRim = shieldRoot.createChild('ShieldRim');
+    sRim.transform.setRotationEuler(Math.PI * 0.5, 0, 0);
+    const sRimMr = sRim.addComponent(MeshRenderer);
+    sRimMr.geometry = shieldRimGeom;
+    sRimMr.material = shieldRimMat;
+    sRimMr.castShadows = false;
 
     if (loaded.animator) {
       loaded.animator.play('KOF_08_JabCrossCombo', true);
@@ -676,7 +748,11 @@ export async function bootHajimiBrawl(ui) {
       loaded,
       animator: loaded.animator,
       hitReaction,
+      lookAtIk,
       wardrobe,
+      shieldRoot,
+      shieldDiscMat,
+      shieldRimMat,
       currentOutfit: initialOutfit,
       x,
       z,
@@ -685,6 +761,11 @@ export async function bootHajimiBrawl(ui) {
       yaw,
       hp: 100,
       maxHp: 100,
+      guardStamina: 100,
+      guardTimer: 0,
+      parryWindowTimer: 0,
+      guardCooldown: 0,
+      staggerTimer: 0,
       combo: 0,
       comboTimer: 0,
       activeMove: null,
@@ -696,6 +777,11 @@ export async function bootHajimiBrawl(ui) {
       recoilVel: 0,
       recoilDirX: 0,
       recoilDirZ: 0,
+      knockbackTimer: 0,
+      drawFlourishTimer: 0,
+      evadeCooldown: 0,
+      orbitDir: id === 'A' ? 1 : -1,
+      orbitFlipTimer: 1.5,
       aiDecisionTimer: 0.35,
       treeTarget: null,
     };
@@ -703,21 +789,36 @@ export async function bootHajimiBrawl(ui) {
 
   ui.onLoadProgress?.({
     percent: 91,
-    loadedMB: '9.2',
-    totalMB: '9.2',
+    loadedMB: '1.8',
+    totalMB: '1.8',
     stage: '正在织造双人服装纹理与装配 18 骨骼蒙皮…',
   });
   const fighterA = await spawnFighter('A', '哈基米 A', -1.05, 0.25, Math.PI * 0.5, OUTFIT_PRESETS[2]);
   ui.onLoadProgress?.({
     percent: 96,
-    loadedMB: '9.2',
-    totalMB: '9.2',
+    loadedMB: '1.8',
+    totalMB: '1.8',
     stage: '正在首帧预热道场光影…',
   });
   const fighterB = await spawnFighter('B', '哈基米 B', 1.05, 0.25, -Math.PI * 0.5, OUTFIT_PRESETS[1]);
+  fighterA.lookAtIk.targetEntity = fighterB.anchor;
+  fighterB.lookAtIk.targetEntity = fighterA.anchor;
 
   const sfx = createDojoSfx();
   window.addEventListener('pointerdown', () => sfx.unlock(), { passive: true });
+
+  function makeSpatialAudio(sourcePos) {
+    const camPos = camEnt.transform.getWorldPosition();
+    return {
+      sourcePos,
+      listenerPos: camPos,
+      listenerFwd: [
+        trackedCenter[0] - camPos[0],
+        trackedCenter[1] - camPos[1],
+        trackedCenter[2] - camPos[2],
+      ],
+    };
+  }
 
   let autoSpar = true;
   let hitStopTimer = 0;
@@ -752,7 +853,29 @@ export async function bootHajimiBrawl(ui) {
     } catch {}
   }
 
+  function triggerGuard(fighter, duration = 0.68) {
+    if (fighter.staggerTimer > 0 || fighter.guardStamina < 10) return false;
+    fighter.activeMove = null;
+    fighter.moveTimer = 0;
+    if (fighter.wardrobe.kickTrail) {
+      fighter.wardrobe.kickTrail.emitting = false;
+      fighter.wardrobe.kickTrail.clear();
+    }
+    if (fighter.animator) {
+      fighter.animator.crossFadeTo('KOF_08_JabCrossCombo', 0.08, true);
+    }
+    fighter.guardTimer = duration;
+    fighter.parryWindowTimer = 0.20;
+    fighter.guardCooldown = 1.15;
+    sfx.playWhoosh(1.38, makeSpatialAudio([fighter.x, 1.0, fighter.z]));
+    ui.onMoveBanner(`🛡️ ${fighter.displayName} 架起格挡护盾（前 0.20s 精准弹反窗！）`);
+    return true;
+  }
+
   function performMove(fighter, moveKey) {
+    if (fighter.staggerTimer > 0) return;
+    fighter.guardTimer = 0;
+    fighter.parryWindowTimer = 0;
     const spec = MOVES[moveKey] || MOVES.punch;
     fighter.activeMove = { key: moveKey, ...spec };
     fighter.moveTimer = spec.duration;
@@ -760,45 +883,56 @@ export async function bootHajimiBrawl(ui) {
     if (fighter.animator) {
       fighter.animator.crossFadeTo(spec.clip, 0.12, false);
     }
+    if (fighter.wardrobe.kickTrail) {
+      fighter.wardrobe.kickTrail.clear();
+      fighter.wardrobe.kickTrail.emitting = Boolean(spec.isSpinKick);
+    }
     const lunge = spec.heavy ? 2.25 : 1.75;
     fighter.vx += Math.sin(fighter.yaw) * lunge;
     fighter.vz += Math.cos(fighter.yaw) * lunge;
-    sfx.playWhoosh(spec.heavy ? 0.82 : 1.12);
+    sfx.playWhoosh(spec.heavy ? 0.82 : 1.12, makeSpatialAudio([fighter.x, 1.0, fighter.z]));
     ui.onMoveBanner(`⚔️ ${fighter.displayName}：${spec.label}`);
   }
 
-  function strikeTree(tree, attacker, impactStrength = 1.0) {
+  function strikeTree(tree, attacker, impactStrength = 1.0, isWallSplat = false) {
     if (tree.hitCooldown > 0) return;
-    tree.hitCooldown = 0.40;
+    tree.hitCooldown = 0.42;
     tree.hitCount++;
     treeHitsTotal++;
 
     const dx = tree.x - attacker.x;
     const dz = tree.z - attacker.z;
     const len = Math.hypot(dx, dz) || 1;
-    tree.velZ -= (dx / len) * 5.6 * impactStrength;
-    tree.velX += (dz / len) * 5.6 * impactStrength;
+    tree.velZ -= (dx / len) * 5.8 * impactStrength;
+    tree.velX += (dz / len) * 5.8 * impactStrength;
 
-    const hitPos = [tree.x - (dx / len) * 0.32, 1.05, tree.z - (dz / len) * 0.32];
+    const hitPos = [tree.x - (dx / len) * 0.34, 1.05, tree.z - (dz / len) * 0.34];
     petalPs.startColor = [...tree.leafColor, 1.0];
-    petalPs.burst(64, [tree.x, 2.15, tree.z]);
-    woodPs.burst(30, hitPos);
-    sparkPs.burst(34, hitPos);
-    spawnShockwaveRing(hitPos, dx / len, dz / len, true, [0.42, 0.96, 0.56]);
+    petalPs.burst(68, [tree.x, 2.15, tree.z]);
+    woodPs.burst(32, hitPos);
+    sparkPs.burst(38, hitPos);
+    spawnShockwaveRing(hitPos, dx / len, dz / len, true, isWallSplat ? [1.0, 0.52, 0.24] : [0.42, 0.96, 0.56]);
     spawnTreeFruit(tree.x, tree.z);
     spawnTreeFruit(tree.x, tree.z);
 
-    sfx.playTreeHit();
-    hitStopTimer = 0.065;
-    hitStopVictim = null;
-    punchZoomOffset = -0.45;
-    shakeTrauma = Math.min(1.0, shakeTrauma + 0.58);
-    emitFloatingPopup([tree.x, 1.65, tree.z], '🌲 轰树落果!', 'tree');
-    // Kung-fu rebound toward center ring after tree kick so fighters don't camp on the perimeter
+    sfx.playTreeHit(makeSpatialAudio([tree.x, 1.1, tree.z]));
+    hitStopTimer = isWallSplat ? 0.095 : 0.065;
+    hitStopVictim = isWallSplat ? attacker : null;
+    punchZoomOffset = -0.48;
+    shakeTrauma = Math.min(1.0, shakeTrauma + (isWallSplat ? 0.72 : 0.55));
+    emitFloatingPopup(
+      [tree.x, 1.72, tree.z],
+      isWallSplat ? '💥 撞树崩飞! -8' : '🌲 轰树落果!',
+      isWallSplat ? 'crit' : 'tree',
+    );
     const tr = Math.hypot(tree.x, tree.z) || 1;
-    attacker.vx -= (tree.x / tr) * 1.95;
-    attacker.vz -= (tree.z / tr) * 1.95;
-    ui.onMoveBanner(`🌲 ${attacker.displayName} 重踢 ${tree.name}！落叶飞果 ×${treeHitsTotal}`);
+    attacker.vx = -(tree.x / tr) * 2.45;
+    attacker.vz = -(tree.z / tr) * 2.45;
+    ui.onMoveBanner(
+      isWallSplat
+        ? `💥 ${attacker.displayName} 被重击轰撞上 ${tree.name}！二段崩飞落果 ×${treeHitsTotal}`
+        : `🌲 ${attacker.displayName} 重踢 ${tree.name}！落叶飞果 ×${treeHitsTotal}`,
+    );
   }
 
   function getStrikeWorldPoint(fighter) {
@@ -822,7 +956,8 @@ export async function bootHajimiBrawl(ui) {
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     keys.add(k);
-    if (k === 'j') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'punch'); }
+    if (k === ' ' || k === 'g') { e.preventDefault(); autoSpar = false; ui.syncAutoBtn(autoSpar); triggerGuard(fighterA, 0.75); }
+    else if (k === 'j') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'punch'); }
     else if (k === 'k') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'kick'); }
     else if (k === 'l') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'super'); }
     else if (k === 'u') { autoSpar = false; ui.syncAutoBtn(autoSpar); performMove(fighterA, 'tornado'); }
@@ -857,6 +992,29 @@ export async function bootHajimiBrawl(ui) {
       f.comboTimer -= dt;
       if (f.comboTimer <= 0) f.combo = 0;
     }
+    if (f.knockbackTimer > 0) f.knockbackTimer = Math.max(0, f.knockbackTimer - dt);
+    if (f.drawFlourishTimer > 0) f.drawFlourishTimer = Math.max(0, f.drawFlourishTimer - dt);
+    if (f.evadeCooldown > 0) f.evadeCooldown = Math.max(0, f.evadeCooldown - dt);
+    if (f.guardCooldown > 0) f.guardCooldown = Math.max(0, f.guardCooldown - dt);
+    if (f.staggerTimer > 0) f.staggerTimer = Math.max(0, f.staggerTimer - dt);
+    if (f.parryWindowTimer > 0) f.parryWindowTimer = Math.max(0, f.parryWindowTimer - dt);
+    if (f.guardTimer > 0) {
+      f.guardTimer = Math.max(0, f.guardTimer - dt);
+      const isParryWin = f.parryWindowTimer > 0;
+      const pulse = isParryWin ? 1.06 : 0.96;
+      f.shieldRoot.transform.setScale(pulse, pulse, pulse);
+      f.shieldDiscMat.color = isParryWin ? [1.0, 0.88, 0.30] : [0.22, 0.78, 1.0];
+      f.shieldDiscMat.emissive = isParryWin ? [1.0, 0.80, 0.20] : [0.16, 0.68, 1.0];
+      f.shieldRimMat.color = isParryWin ? [1.0, 0.96, 0.55] : [0.55, 0.92, 1.0];
+      f.shieldRimMat.emissive = isParryWin ? [1.0, 0.88, 0.32] : [0.35, 0.88, 1.0];
+    } else {
+      f.shieldRoot.transform.setScale(0, 0, 0);
+      f.guardStamina = Math.min(100, f.guardStamina + 18 * dt);
+    }
+
+    // Relax LookAtIk3D during spinning 360/720 flips so full-body spins stay unconstrained
+    const isSpinning = Boolean(f.activeMove?.isSpinKick || f.activeMove?.isSuper);
+    f.lookAtIk.weight = isSpinning ? 0.0 : 0.48;
 
     if (f.flashTimer > 0) {
       f.flashTimer = Math.max(0, f.flashTimer - dt);
@@ -890,35 +1048,134 @@ export async function bootHajimiBrawl(ui) {
 
         while (f.nextHitIndex < hitList.length && elapsed >= hitList[f.nextHitIndex]) {
           const hitIdx = f.nextHitIndex;
-          // Only consume/land this strike window if within range (or pass window after +0.18s)
-          if (distToOpp < 1.52 || limbToOpp < 1.08) {
+          // Stage `@holtjs/stage/hit` directional melee arc check: punches/kicks only connect inside forward strike cone!
+          // Note: Stage XZ plane yaw `atan2(dx, dz)` maps to 2D `(X=z, Y=x)` angle `fighter.yaw`!
+          const arcSpan = ((mv.arcDeg || 120) * Math.PI) / 180;
+          const reach = mv.reach || 1.50;
+          const inStrikeCone = arcSweepTouches(
+            f.z,
+            f.x,
+            reach,
+            f.yaw - arcSpan * 0.5,
+            arcSpan,
+            1,
+            0.30 * 0.30,
+            opp.z,
+            opp.x,
+            0.36,
+          );
+          if (inStrikeCone || limbToOpp < 0.92) {
             f.nextHitIndex++;
             const isFinalHit = hitIdx === hitList.length - 1;
             const hitDmg = dmgList[Math.min(hitIdx, dmgList.length - 1)] || 10;
             const isHeavyHit = Boolean((mv.heavy && isFinalHit) || hitDmg >= 14);
-            const hasBlade = Boolean(mv.isBlade || (f.currentOutfit?.weapon && f.currentOutfit.weapon !== 'none'));
-
-            f.combo++;
-            f.comboTimer = 3.1;
-            opp.hp = Math.max(0, opp.hp - hitDmg);
+            const hasWeaponEquipped = Boolean(f.currentOutfit?.weapon && f.currentOutfit.weapon !== 'none');
+            const isBladeStrike = Boolean(mv.isBlade || (mv.isSuper && hasWeaponEquipped));
 
             const dx = opp.x - f.x;
             const dz = opp.z - f.z;
             const len = Math.hypot(dx, dz) || 1;
-            const knockMul = isFinalHit ? 1.15 : 0.36;
-            opp.vx += (dx / len) * mv.knock * knockMul;
-            opp.vz += (dz / len) * mv.knock * knockMul;
-            if (!isFinalHit) {
-              // Keep multi-hit combo attacker advancing magnetically with opponent!
-              f.vx += (dx / len) * mv.knock * 0.28;
-              f.vz += (dz / len) * mv.knock * 0.28;
-            }
-
             const hitPt = [
               f.x + (dx / len) * Math.min(0.62, distToOpp * 0.55),
               0.94,
               f.z + (dz / len) * Math.min(0.62, distToOpp * 0.55),
             ];
+
+            // Check if defender (`opp`) is actively Guarding & facing the attacker (`front-hemisphere block`)!
+            const oppFwdX = Math.sin(opp.yaw);
+            const oppFwdZ = Math.cos(opp.yaw);
+            const facingAttacker = (oppFwdX * (-dx / len) + oppFwdZ * (-dz / len)) > -0.25;
+            if (opp.guardTimer > 0 && opp.staggerTimer <= 0 && facingAttacker) {
+              // 1) Perfect Just-Guard Parry (`parryWindowTimer > 0`)!
+              if (opp.parryWindowTimer > 0) {
+                opp.parryWindowTimer = 0;
+                opp.guardStamina = Math.min(100, opp.guardStamina + 30);
+                f.combo = 0;
+                f.activeMove = null;
+                f.moveTimer = 0;
+                f.staggerTimer = 0.62;
+                if (f.wardrobe.kickTrail) { f.wardrobe.kickTrail.emitting = false; f.wardrobe.kickTrail.clear(); }
+                f.vx -= (dx / len) * 3.1;
+                f.vz -= (dz / len) * 3.1;
+                f.recoilDirX = -dx / len;
+                f.recoilDirZ = -dz / len;
+                f.recoilVel = 6.2;
+                f.flashTimer = 0.16;
+                setFighterFlash(f, 2.1);
+
+                sparkPs.burst(72, hitPt);
+                spawnShockwaveRing(hitPt, -dx / len, -dz / len, true, [1.0, 0.90, 0.25]);
+                sfx.playParryBell(makeSpatialAudio(hitPt));
+                hitStopTimer = 0.14;
+                hitStopVictim = f;
+                hitStopPhase = 0;
+                punchZoomOffset = -0.58;
+                shakeTrauma = Math.min(1.0, shakeTrauma + 0.65);
+                opp.aiDecisionTimer = 0.04; // Instant counter-punish opportunity!
+                emitFloatingPopup([opp.x, 1.54, opp.z], '⚡ 精准弹反!', 'crit');
+                ui.onMoveBanner(`⚡ ${opp.displayName} 精准弹反！震退 ${f.displayName} 打出反击大硬直！`);
+                break;
+              }
+
+              // 2) Standard Guard Block vs Guard Crush!
+              const stamCost = isHeavyHit ? 38 : 18;
+              opp.guardStamina = Math.max(0, opp.guardStamina - stamCost);
+              if (opp.guardStamina <= 0) {
+                // Guard Crush (`💔 破防!`)
+                opp.guardTimer = 0;
+                opp.guardStamina = 65;
+                opp.staggerTimer = 0.72;
+                const crushDmg = Math.max(4, Math.round(hitDmg * 0.65));
+                opp.hp = Math.max(1, opp.hp - crushDmg);
+                opp.vx += (dx / len) * mv.knock * 1.1;
+                opp.vz += (dz / len) * mv.knock * 1.1;
+                opp.recoilDirX = dx / len;
+                opp.recoilDirZ = dz / len;
+                opp.recoilVel = 6.0;
+                opp.flashTimer = 0.16;
+                setFighterFlash(opp, 2.0);
+                sparkPs.burst(65, hitPt);
+                spawnShockwaveRing(hitPt, dx / len, dz / len, true, [1.0, 0.28, 0.22]);
+                sfx.playHit({ heavy: true, isBlade: isBladeStrike, spatial: makeSpatialAudio(hitPt) });
+                hitStopTimer = 0.125;
+                hitStopVictim = opp;
+                shakeTrauma = Math.min(1.0, shakeTrauma + 0.68);
+                emitFloatingPopup([opp.x, 1.54, opp.z], `💔 破防! -${crushDmg}`, 'crit');
+                ui.onMoveBanner(`💔 ${f.displayName} 重击震碎护盾，${opp.displayName} 破防硬直！`);
+                continue;
+              }
+
+              // Clean Guard Block (82% damage mitigation + sliding pushback + blue shield ripple)
+              const chipDmg = Math.max(1, Math.round(hitDmg * 0.18));
+              opp.hp = Math.max(1, opp.hp - chipDmg);
+              opp.vx += (dx / len) * mv.knock * 0.55;
+              opp.vz += (dz / len) * mv.knock * 0.55;
+              dustPs.burst(16, [opp.x, 0.06, opp.z]);
+              sparkPs.burst(22, hitPt);
+              spawnShockwaveRing(hitPt, dx / len, dz / len, false, [0.28, 0.85, 1.0]);
+              sfx.playGuardBlock(makeSpatialAudio(hitPt));
+              hitStopTimer = 0.055;
+              hitStopVictim = null;
+              shakeTrauma = Math.min(1.0, shakeTrauma + 0.24);
+              emitFloatingPopup([opp.x, 1.48, opp.z], `🛡️ 格挡 -${chipDmg}`, 'tree');
+              continue;
+            }
+
+            f.combo++;
+            f.comboTimer = 3.1;
+            opp.hp = Math.max(0, opp.hp - hitDmg);
+
+            const knockMul = isFinalHit ? 1.18 : 0.36;
+            opp.vx += (dx / len) * mv.knock * knockMul;
+            opp.vz += (dz / len) * mv.knock * knockMul;
+            if (isHeavyHit) {
+              opp.knockbackTimer = 0.52;
+            }
+            if (!isFinalHit) {
+              f.vx += (dx / len) * mv.knock * 0.30;
+              f.vz += (dz / len) * mv.knock * 0.30;
+            }
+
             opp.hitReaction.applyHit({
               direction: [dx / len, 0.22, dz / len],
               strength: isHeavyHit ? 16.5 : 11.5,
@@ -938,9 +1195,20 @@ export async function bootHajimiBrawl(ui) {
               dx / len,
               dz / len,
               isHeavyHit,
-              mv.isSuper && isFinalHit ? [1.0, 0.35, 0.55] : isHeavyHit ? [1.0, 0.80, 0.22] : [0.38, 0.88, 1.0],
+              mv.isSuper && isFinalHit
+                ? [1.0, 0.35, 0.55]
+                : isBladeStrike
+                  ? [0.25, 0.92, 1.0]
+                  : isHeavyHit
+                    ? [1.0, 0.80, 0.22]
+                    : [0.38, 0.88, 1.0],
             );
-            sfx.playHit({ heavy: isHeavyHit, isBlade: hasBlade, isFinisher: Boolean(mv.isSuper && isFinalHit) });
+            sfx.playHit({
+              heavy: isHeavyHit,
+              isBlade: isBladeStrike,
+              isFinisher: Boolean(mv.isSuper && isFinalHit),
+              spatial: makeSpatialAudio(hitPt),
+            });
 
             // Sakurai asymmetric hit-stop: freeze world while vibrating victim!
             hitStopTimer = mv.isSuper && isFinalHit ? 0.165 : isHeavyHit ? 0.115 : 0.068;
@@ -975,15 +1243,18 @@ export async function bootHajimiBrawl(ui) {
           }
         }
 
-        for (const tree of trees) {
-          if (Math.hypot(tree.x - f.x, tree.z - f.z) < 1.55 || Math.hypot(tree.x - sp[0], tree.z - sp[2]) < 1.25) {
-            strikeTree(tree, f, 1.15);
-            f.treeTarget = null;
-          }
+        // Only smash a tree during active attack if player explicitly targeted it (`f.treeTarget`)
+        if (f.treeTarget && (Math.hypot(f.treeTarget.x - f.x, f.treeTarget.z - f.z) < 1.55 || Math.hypot(f.treeTarget.x - sp[0], f.treeTarget.z - sp[2]) < 1.25)) {
+          strikeTree(f.treeTarget, f, 1.15, false);
+          f.treeTarget = null;
         }
       }
       if (f.moveTimer <= 0) {
         f.activeMove = null;
+        if (f.wardrobe.kickTrail) {
+          f.wardrobe.kickTrail.emitting = false;
+          f.wardrobe.kickTrail.clear();
+        }
         if (f.animator) f.animator.crossFadeTo('KOF_08_JabCrossCombo', 0.22, true);
       }
     }
@@ -1026,35 +1297,68 @@ export async function bootHajimiBrawl(ui) {
         const dist = Math.hypot(dx, dz) || 1;
         f.yaw = Math.atan2(dx, dz);
 
-        if (dist > 1.22) {
-          f.vx += (dx / dist) * 8.5 * dt;
-          f.vz += (dz / dist) * 8.5 * dt;
-        } else if (dist < 0.72) {
-          f.vx -= (dx / dist) * 5.0 * dt;
-          f.vz -= (dz / dist) * 5.0 * dt;
+        // Fighting-Game Footsies AI: Neutral Spacing (`1.15m..1.55m`), Lateral Orbit Reversals, Sidestep Evade & Whiff-Punish!
+        // Fighters NEVER randomly abandon their opponent to kick scenery!
+        f.orbitFlipTimer -= dt;
+        if (f.orbitFlipTimer <= 0) {
+          f.orbitDir = Math.random() < 0.5 ? 1 : -1;
+          f.orbitFlipTimer = 1.2 + Math.random() * 1.4;
+        }
+
+        // Reactive Guard / Parry OR Lateral Sidestep Dodge when opponent winds up an attack!
+        const oppElapsed = opp.activeMove ? opp.activeMove.duration - opp.moveTimer : 99;
+        if (!f.activeMove && f.staggerTimer <= 0 && f.guardTimer <= 0 && dist < 1.75 && opp.activeMove && oppElapsed < 0.22) {
+          if (f.guardCooldown <= 0 && f.guardStamina >= 25 && Math.random() < 0.34) {
+            triggerGuard(f, 0.58);
+          } else if (f.evadeCooldown <= 0 && opp.activeMove.heavy && Math.random() < 0.24) {
+            f.evadeCooldown = 2.4;
+            const sideX = (-dz / dist) * f.orbitDir;
+            const sideZ = (dx / dist) * f.orbitDir;
+            f.vx += sideX * 4.2 - (dx / dist) * 1.1;
+            f.vz += sideZ * 4.2 - (dz / dist) * 1.1;
+            dustPs.burst(14, [f.x, 0.06, f.z]);
+            sfx.playFootstep(makeSpatialAudio([f.x, 0.1, f.z]));
+            emitFloatingPopup([f.x, 1.42, f.z], '💨 侧闪!', 'tree');
+          }
+        }
+
+        if (dist > 1.38) {
+          f.vx += (dx / dist) * 8.6 * dt;
+          f.vz += (dz / dist) * 8.6 * dt;
+        } else if (dist < 0.78) {
+          f.vx -= (dx / dist) * 5.2 * dt;
+          f.vz -= (dz / dist) * 5.2 * dt;
         } else {
-          const side = f.id === 'A' ? 1 : -1;
-          f.vx += (-dz / dist) * side * 2.2 * dt;
-          f.vz += (dx / dist) * side * 2.2 * dt;
+          f.vx += (-dz / dist) * f.orbitDir * 2.8 * dt;
+          f.vz += (dx / dist) * f.orbitDir * 2.8 * dt;
         }
 
-        // Gentle dojo-center pull so skirmishes naturally drift back onto the tatami stage after tree raids
+        // Gentle center-ring pressure so neutral footsies naturally gravitate around the tatami centerpiece
         const rFromCenter = Math.hypot(f.x, f.z);
-        if (rFromCenter > 1.35) {
-          f.vx -= (f.x / rFromCenter) * 2.35 * dt;
-          f.vz -= (f.z / rFromCenter) * 2.35 * dt;
+        if (rFromCenter > 2.15) {
+          f.vx -= (f.x / rFromCenter) * 2.6 * dt;
+          f.vz -= (f.z / rFromCenter) * 2.6 * dt;
         }
 
-        if (f.aiDecisionTimer <= 0 && !f.activeMove) {
-          if (Math.random() < 0.22) {
-            commandTreeRaid(f);
-            f.aiDecisionTimer = 1.45;
-          } else if (dist < 1.65) {
-            const pickMove = AI_MOVE_KEYS[Math.floor(Math.random() * AI_MOVE_KEYS.length)];
+        const oppVulnerable = Boolean(
+          opp.staggerTimer > 0 || (opp.activeMove && opp.moveTimer > 0 && opp.moveTimer < 0.38),
+        );
+        if ((f.aiDecisionTimer <= 0 || oppVulnerable) && !f.activeMove && f.guardTimer <= 0 && f.staggerTimer <= 0) {
+          if (dist < 1.68) {
+            const hasWeapon = Boolean(f.currentOutfit?.weapon && f.currentOutfit.weapon !== 'none');
+            const pool = hasWeapon
+              ? ['sword', 'punch', 'kick', 'sword', 'tornado', 'hook', 'super']
+              : AI_MOVE_KEYS.filter((k) => k !== 'sword');
+            const pickMove = oppVulnerable
+              ? (hasWeapon ? 'sword' : 'punch')
+              : pool[Math.floor(Math.random() * pool.length)];
             performMove(f, pickMove);
-            f.aiDecisionTimer = 0.85 + Math.random() * 0.65;
+            f.aiDecisionTimer = 0.78 + Math.random() * 0.62;
+          } else if (dist > 2.25 && Math.random() < 0.45) {
+            performMove(f, 'roll');
+            f.aiDecisionTimer = 0.75;
           } else {
-            f.aiDecisionTimer = 0.25;
+            f.aiDecisionTimer = 0.22;
           }
         }
       }
@@ -1072,6 +1376,26 @@ export async function bootHajimiBrawl(ui) {
       const push = (0.68 - sepD) * 0.5;
       f.x += (sepX / sepD) * push;
       f.z += (sepZ / sepD) * push;
+    }
+
+    // Tree Trunk Obstacle Push-Out + Fighting-Game Environmental Wall-Splat (`💥 撞树崩飞!`)!
+    const speed = Math.hypot(f.vx, f.vz);
+    for (const tree of trees) {
+      const tdx = f.x - tree.x;
+      const tdz = f.z - tree.z;
+      const td = Math.hypot(tdx, tdz);
+      const minTreeDist = 0.82;
+      if (td > 1e-4 && td < minTreeDist) {
+        f.x = tree.x + (tdx / td) * minTreeDist;
+        f.z = tree.z + (tdz / td) * minTreeDist;
+        if (f.knockbackTimer > 0 && speed > 1.25 && tree.hitCooldown <= 0) {
+          f.knockbackTimer = 0;
+          f.hp = Math.max(1, f.hp - 8);
+          f.flashTimer = 0.16;
+          f.squashTimer = 0.20;
+          strikeTree(tree, f, 1.35, true);
+        }
+      }
     }
 
     const r = Math.hypot(f.x, f.z);
@@ -1180,23 +1504,24 @@ export async function bootHajimiBrawl(ui) {
       t.pivot.transform.setRotationEuler(t.tiltX, 0, t.tiltZ);
     }
 
+    physicsWorld.step(dt);
     for (let i = droppedFruits.length - 1; i >= 0; i--) {
       const fr = droppedFruits[i];
       fr.age += dt;
-      fr.vy -= 9.8 * dt;
-      fr.x += fr.vx * dt;
-      fr.y += fr.vy * dt;
-      fr.z += fr.vz * dt;
-      if (fr.y < 0.12) {
-        fr.y = 0.12;
-        fr.vy = Math.abs(fr.vy) * 0.46;
-        fr.vx *= 0.78;
-        fr.vz *= 0.78;
-      }
-      fr.ent.transform.setPosition(fr.x, fr.y, fr.z);
+      fr.ent.transform.setPosition(fr.rb.position[0], fr.rb.position[1], fr.rb.position[2]);
     }
 
     engine.update(dt);
+
+    // Sync Iaido Hip-Scabbard Sheathing & Drawn-Blade Head-Clearance Grip AFTER Animator + SpringBone3D + LookAtIk3D!
+    scene.updateWorldMatrices();
+    for (const f of [fighterA, fighterB]) {
+      const hasWeapon = Boolean(f.currentOutfit?.weapon && f.currentOutfit.weapon !== 'none');
+      const isBladeDrawn =
+        hasWeapon &&
+        Boolean(f.drawFlourishTimer > 0 || f.activeMove?.isBlade || f.activeMove?.isSuper);
+      syncFighterWeaponPose(f.wardrobe, f.yaw, isBladeDrawn);
+    }
   }
 
   window.__FRAMES_RENDERED__ = 0;
@@ -1286,8 +1611,8 @@ export async function bootHajimiBrawl(ui) {
 
   ui.onLoadProgress?.({
     percent: 100,
-    loadedMB: '9.2',
-    totalMB: '9.2',
+    loadedMB: '1.8',
+    totalMB: '1.8',
     stage: `就绪 (${getBackendLabel()})`,
   });
   ui.onReady?.(getBackendLabel());
@@ -1349,6 +1674,7 @@ export async function bootHajimiBrawl(ui) {
       }
     },
     performMove: (who, moveKey) => performMove(who === 'B' ? fighterB : fighterA, moveKey),
+    triggerGuard: (who, dur) => triggerGuard(who === 'B' ? fighterB : fighterA, dur),
     strikeNearestTree: (who) => commandTreeRaid(who === 'B' ? fighterB : fighterA),
     toggleAutoSpar: () => {
       autoSpar = !autoSpar;
@@ -1365,6 +1691,9 @@ export async function bootHajimiBrawl(ui) {
       const outfit = OUTFIT_PRESETS[index % OUTFIT_PRESETS.length];
       f.currentOutfit = outfit;
       applyOutfitToFighter(f.wardrobe, outfit);
+      if (outfit.weapon && outfit.weapon !== 'none') {
+        f.drawFlourishTimer = 0.65;
+      }
       ui.onMoveBanner(`👕 ${f.displayName} 换上 ${outfit.label}`);
       return outfit;
     },
@@ -1373,6 +1702,9 @@ export async function bootHajimiBrawl(ui) {
       const outfit = generateRandomOutfitSpec(seed);
       f.currentOutfit = outfit;
       applyOutfitToFighter(f.wardrobe, outfit);
+      if (outfit.weapon && outfit.weapon !== 'none') {
+        f.drawFlourishTimer = 0.65;
+      }
       ui.onMoveBanner(`✨ 为 ${f.displayName} 实时织造 ${outfit.label}`);
       return outfit;
     },

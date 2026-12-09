@@ -27,6 +27,10 @@
             '@holtjs/stage/entity': `${base}/entity.js`,
             '@holtjs/stage/gltf': `${base}/gltf.js`,
             '@holtjs/stage/pbr3d': `${base}/pbr3d.js`,
+            '@holtjs/stage/hit': `${base}/hit.js`,
+            '@holtjs/stage/physics3d': `${base}/physics3d.js`,
+            '@holtjs/stage/audio': `${base}/audio.js`,
+            '@holtjs/stage/joystick': `${base}/joystick.js`,
           },
         });
         document.currentScript.after(im);
@@ -528,7 +532,7 @@
         </div>
         <div class="progress-meta">
           <span id="load-pct">4%</span>
-          <span id="load-mb">0.0 / 9.2 MB</span>
+          <span id="load-mb">0.0 / 1.6 MB</span>
         </div>
         <div class="progress-stage" id="load-stage">正在初始化 3D 硬件渲染管线…</div>
       </div>
@@ -584,6 +588,7 @@
           <span class="panel-label">格斗与踢树</span>
           <button class="desktop-only-auto" id="btn-sfx" type="button">🔊 音效: 开</button>
           <button class="btn-accent desktop-only-auto" id="btn-auto" type="button">🤖 自动对打: 开</button>
+          <button id="btn-guard" type="button">🛡️ 格挡</button>
           <button id="btn-punch" type="button">👊 连拳</button>
           <button id="btn-kick" type="button">🦵 回旋踢</button>
           <button id="btn-tornado" type="button">🌪️ 旋风腿</button>
@@ -661,11 +666,11 @@
         onLoadProgress({ percent, loadedMB, totalMB, stage }) {
           if (holdPct > 0) {
             const p = Math.max(1, Math.min(99, holdPct));
-            const mb = ((9.23 * p) / 100).toFixed(1);
+            const mb = ((1.64 * p) / 100).toFixed(1);
             loadBarFill.style.width = `${p}%`;
             loadPctEl.textContent = `${p}%`;
-            loadMbEl.textContent = `${mb} / 9.2 MB`;
-            loadStageEl.textContent = `正在下载 Q 版动捕模型与 12 套格斗动作 (${mb} / 9.2 MB)…`;
+            loadMbEl.textContent = `${mb} / 1.6 MB`;
+            loadStageEl.textContent = `正在下载 Q 版动捕模型与 12 套格斗动作 (${mb} / 1.6 MB)…`;
             return;
           }
           const clamped = Math.max(2, Math.min(100, Math.round(percent)));
@@ -717,8 +722,8 @@
           lastHpB = fighterB.hp;
           hpAEl.style.width = `${fighterA.hp}%`;
           hpBEl.style.width = `${fighterB.hp}%`;
-          hpTextAEl.textContent = `HP ${fighterA.hp}${fighterA.combo > 1 ? ` · ${fighterA.combo}连击` : ''}`;
-          hpTextBEl.textContent = `HP ${fighterB.hp}${fighterB.combo > 1 ? ` · ${fighterB.combo}连击` : ''}`;
+          hpTextAEl.textContent = `HP ${fighterA.hp} · 架势 ${Math.round(fighterA.guardStamina)}%${fighterA.combo > 1 ? ` · ${fighterA.combo}连` : ''}`;
+          hpTextBEl.textContent = `HP ${fighterB.hp} · 架势 ${Math.round(fighterB.guardStamina)}%${fighterB.combo > 1 ? ` · ${fighterB.combo}连` : ''}`;
           outfitAEl.textContent = fighterA.currentOutfit.label;
           outfitBEl.textContent = fighterB.currentOutfit.label;
           comboAEl.textContent = `KO ${koCountA}`;
@@ -736,6 +741,13 @@
           autoMobileBtn.onclick = () => game.toggleAutoSpar();
           sfxBtn.onclick = () => game.toggleSound();
           sfxMobileBtn.onclick = () => game.toggleSound();
+          document.getElementById('btn-guard').onclick = () => {
+            if (game.fighterA) {
+              autoBtn.textContent = '🎮 手动操控 (WASD+JKL+Space)';
+              autoMobileBtn.textContent = '🎮 手动';
+            }
+            game.triggerGuard('A', 0.75);
+          };
           document.getElementById('btn-punch').onclick = () => game.performMove('A', 'punch');
           document.getElementById('btn-kick').onclick = () => game.performMove('A', 'kick');
           document.getElementById('btn-tornado').onclick = () => game.performMove('A', 'tornado');

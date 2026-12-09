@@ -270,6 +270,16 @@ void main() {
     if (r2 > 1.0) discard;
     base.a *= pow(1.0 - r2, 1.55);
   }
+  if ((u_flags & 32) != 0) {
+    float fade = pow(clamp(1.0 - v_uv.x, 0.0, 1.0), 1.55);
+    float edge = 1.0 - abs(v_uv.y * 2.0 - 1.0);
+    float core = pow(clamp(edge, 0.0, 1.0), 2.8) * fade;
+    vec3 ribbonRgb = mix(u_emissive, u_baseColor.rgb * 2.2, fade) + vec3(core * 1.15);
+    float ribbonA = clamp(u_baseColor.a * fade * smoothstep(0.0, 0.32, edge), 0.0, 1.0);
+    if (ribbonA < 0.005) discard;
+    outColor = vec4(agxTonemap(ribbonRgb), ribbonA);
+    return;
+  }
   if ((u_flags & 8) != 0 && base.a < u_pbrParams.z) {
     discard;
   }
@@ -751,12 +761,16 @@ export function createWebGl2SceneRenderer(canvas) {
     } else if (node instanceof InstancedMesh3D) {
       if ((node.count | 0) > 0) {
         const mat = node.material;
-        if (mat?.alphaMode === 'BLEND' || (mat?.opacity ?? 1) < 0.995) blendItems.push(node);
+        const isParticle = Boolean(
+          mat?.fragmentEntryPoint || mat?.blendMode || mat?.unlit || mat?.alphaMode === 'BLEND' || mat?.alphaMode === 'ADD' || (mat?.opacity ?? 1) < 0.995,
+        );
+        if (isParticle) blendItems.push(node);
         else opaqueItems.push(node);
       }
     } else if (node instanceof Mesh3D) {
       const mat = node.material;
-      if (mat?.alphaMode === 'BLEND' || (mat?.opacity ?? 1) < 0.995) blendItems.push(node);
+      const isTrail = mat?.fragmentEntryPoint === 'fsTrailMain' && mat?.uniforms;
+      if (isTrail || mat?.alphaMode === 'BLEND' || (mat?.opacity ?? 1) < 0.995) blendItems.push(node);
       else opaqueItems.push(node);
     }
     if (node.children) {
@@ -774,6 +788,19 @@ export function createWebGl2SceneRenderer(canvas) {
   }
 
   function bindMaterialUniforms(mat, receiveShadow, isBlendInstanced = false) {
+    if (mat?.fragmentEntryPoint === 'fsTrailMain' && mat?.uniforms) {
+      const u = mat.uniforms;
+      const emScale = Math.max(0.5, u[3] ?? 2.4);
+      gl.uniform4f(meshLoc.baseColor, u[0] ?? 0.22, u[1] ?? 0.74, u[2] ?? 0.98, Math.max(0.1, u[12] ?? 0.92));
+      gl.uniform3f(meshLoc.emissive, (u[4] ?? 0.38) * emScale, (u[5] ?? 0.40) * emScale, (u[6] ?? 0.95) * emScale);
+      gl.uniform3f(meshLoc.pbrParams, 0.5, 0.0, 0.0);
+      gl.uniform4f(meshLoc.uvTransform, 1, 1, 0, 0);
+      gl.uniform1i(meshLoc.flags, 2 | 32);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, whiteTex);
+      gl.disable(gl.CULL_FACE);
+      return;
+    }
     const baseRgb = colorToLinearRgb(mat?.color ?? 0xffffff);
     const emRgb = colorToLinearRgb(mat?.emissive ?? 0x000000);
     const emInt = mat?.emissiveIntensity ?? 1.0;
@@ -839,7 +866,14 @@ export function createWebGl2SceneRenderer(canvas) {
       gl.uniform1i(loc.mode, 2);
       gl.uniform1i(loc.jointCount, 0);
       gl.bindVertexArray(inst.vao);
-      if (!isShadowPass) bindMaterialUniforms(node.material, node.receiveShadow, node.material?.alphaMode === 'BLEND');
+      const isParticle = Boolean(
+        node.material?.fragmentEntryPoint ||
+          node.material?.blendMode ||
+          node.material?.unlit ||
+          node.material?.alphaMode === 'BLEND' ||
+          node.material?.alphaMode === 'ADD',
+      );
+      if (!isShadowPass) bindMaterialUniforms(node.material, node.receiveShadow, isParticle);
       gl.drawElementsInstanced(gl.TRIANGLES, inst.indexCount, gl.UNSIGNED_INT, 0, activeCount);
     } else if (node instanceof Mesh3D) {
       const geo = ensureStaticGeo(node.geometry);
