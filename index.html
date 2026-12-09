@@ -337,6 +337,60 @@
         border-color: rgba(251, 113, 133, 0.65);
         color: #ffe4e6;
       }
+      .fighter-card.is-hit {
+        border-color: rgba(251, 113, 133, 0.85);
+        background: rgba(88, 28, 45, 0.78);
+      }
+      #popup-layer {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 9;
+        overflow: hidden;
+      }
+      .hit-popup {
+        position: absolute;
+        transform: translate(-50%, -50%) scale(1.25);
+        font-size: 16px;
+        font-weight: 900;
+        letter-spacing: 0.02em;
+        color: #fef08a;
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(250, 204, 21, 0.65);
+        padding: 3px 10px;
+        border-radius: 999px;
+        white-space: nowrap;
+        animation: hitPopFloat 0.82s ease-out forwards;
+      }
+      .hit-popup.is-crit {
+        font-size: 19px;
+        color: #fff1f2;
+        background: rgba(190, 18, 60, 0.88);
+        border-color: rgba(253, 224, 71, 0.9);
+      }
+      .hit-popup.is-tree {
+        color: #dcfce7;
+        background: rgba(6, 95, 70, 0.85);
+        border-color: rgba(110, 231, 183, 0.75);
+      }
+      @keyframes hitPopFloat {
+        0% {
+          opacity: 0.95;
+          transform: translate(-50%, -45%) scale(0.78);
+        }
+        16% {
+          opacity: 1;
+          transform: translate(-50%, -78%) scale(1.20);
+        }
+        72% {
+          opacity: 1;
+          transform: translate(-50%, -125%) scale(1.02);
+        }
+        100% {
+          opacity: 0;
+          transform: translate(-50%, -160%) scale(0.94);
+        }
+      }
 
       /* Mobile Portrait & Compact Landscape Layout (< 768px) */
       @media (max-width: 767px) {
@@ -462,6 +516,7 @@
   </head>
   <body>
     <canvas id="arena-canvas"></canvas>
+    <div id="popup-layer"></div>
 
     <div class="loading-overlay" id="loading-overlay">
       <div class="loading-card">
@@ -480,7 +535,7 @@
     </div>
 
     <div class="top-bar">
-      <div class="fighter-card">
+      <div class="fighter-card" id="card-a">
         <div class="fighter-header">
           <span class="fighter-name" id="name-a">哈基米 A</span>
           <span class="outfit-tag" id="outfit-a">🔥 Indigo Haori</span>
@@ -497,7 +552,7 @@
         <div class="center-sub" id="arena-stats">初始化 3D 硬件渲染…</div>
       </div>
 
-      <div class="fighter-card">
+      <div class="fighter-card" id="card-b">
         <div class="fighter-header">
           <span class="fighter-name" id="name-b">哈基米 B</span>
           <span class="outfit-tag" id="outfit-b">🧥 Chore Jacket</span>
@@ -518,12 +573,16 @@
           <button class="tab-btn is-active" id="tab-combat" type="button">⚔️ 招式 &amp; 踢树</button>
           <button class="tab-btn" id="tab-wardrobe" type="button">👕 换装生成</button>
         </div>
-        <button class="btn-accent mobile-auto-btn" id="btn-auto-mobile" type="button">🤖 自动: 开</button>
+        <div style="display: flex; gap: 5px; align-items: center">
+          <button class="mobile-auto-btn" id="btn-sfx-mobile" type="button">🔊</button>
+          <button class="btn-accent mobile-auto-btn" id="btn-auto-mobile" type="button">🤖 自动: 开</button>
+        </div>
       </div>
 
       <div class="dock-panels">
         <div class="panel" id="panel-combat">
           <span class="panel-label">格斗与踢树</span>
+          <button class="desktop-only-auto" id="btn-sfx" type="button">🔊 音效: 开</button>
           <button class="btn-accent desktop-only-auto" id="btn-auto" type="button">🤖 自动对打: 开</button>
           <button id="btn-punch" type="button">👊 连拳</button>
           <button id="btn-kick" type="button">🦵 回旋踢</button>
@@ -565,6 +624,13 @@
       const comboBEl = document.getElementById('combo-b');
       const autoBtn = document.getElementById('btn-auto');
       const autoMobileBtn = document.getElementById('btn-auto-mobile');
+      const sfxBtn = document.getElementById('btn-sfx');
+      const sfxMobileBtn = document.getElementById('btn-sfx-mobile');
+      const popupLayer = document.getElementById('popup-layer');
+      const cardA = document.getElementById('card-a');
+      const cardB = document.getElementById('card-b');
+      let lastHpA = 100;
+      let lastHpB = 100;
 
       const tabCombat = document.getElementById('tab-combat');
       const tabWardrobe = document.getElementById('tab-wardrobe');
@@ -623,7 +689,32 @@
           autoBtn.textContent = on ? '🤖 自动对打: 开' : '🎮 手动操控 (WASD+JKL)';
           autoMobileBtn.textContent = on ? '🤖 自动: 开' : '🎮 手动';
         },
+        syncSoundBtn(on) {
+          sfxBtn.textContent = on ? '🔊 音效: 开' : '🔇 音效: 关';
+          sfxMobileBtn.textContent = on ? '🔊' : '🔇';
+        },
+        spawnHitPopup({ x, y, text, kind }) {
+          const el = document.createElement('div');
+          el.className = `hit-popup${kind === 'crit' ? ' is-crit' : kind === 'tree' ? ' is-tree' : ''}`;
+          el.textContent = text;
+          const cx = Math.max(76, Math.min((window.innerWidth || 390) - 76, x + (Math.random() - 0.5) * 20));
+          const cy = Math.max(115, Math.min((window.innerHeight || 844) - 135, y));
+          el.style.left = `${cx}px`;
+          el.style.top = `${cy}px`;
+          popupLayer.appendChild(el);
+          setTimeout(() => el.remove(), 700);
+        },
         updateHud({ fighterA, fighterB, treeHitsTotal, koCountA, koCountB, backend, fps }) {
+          if (fighterA.hp < lastHpA) {
+            cardA.classList.add('is-hit');
+            setTimeout(() => cardA.classList.remove('is-hit'), 160);
+          }
+          if (fighterB.hp < lastHpB) {
+            cardB.classList.add('is-hit');
+            setTimeout(() => cardB.classList.remove('is-hit'), 160);
+          }
+          lastHpA = fighterA.hp;
+          lastHpB = fighterB.hp;
           hpAEl.style.width = `${fighterA.hp}%`;
           hpBEl.style.width = `${fighterB.hp}%`;
           hpTextAEl.textContent = `HP ${fighterA.hp}${fighterA.combo > 1 ? ` · ${fighterA.combo}连击` : ''}`;
@@ -643,6 +734,8 @@
         .then((game) => {
           autoBtn.onclick = () => game.toggleAutoSpar();
           autoMobileBtn.onclick = () => game.toggleAutoSpar();
+          sfxBtn.onclick = () => game.toggleSound();
+          sfxMobileBtn.onclick = () => game.toggleSound();
           document.getElementById('btn-punch').onclick = () => game.performMove('A', 'punch');
           document.getElementById('btn-kick').onclick = () => game.performMove('A', 'kick');
           document.getElementById('btn-tornado').onclick = () => game.performMove('A', 'tornado');
